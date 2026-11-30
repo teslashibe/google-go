@@ -757,10 +757,11 @@ func (m *Manager) ListCalendars(ctx context.Context, account string) ([]Calendar
 		}
 		for _, c := range res.Items {
 			out = append(out, CalendarSummary{
-				ID:       c.Id,
-				Summary:  c.Summary,
-				TimeZone: c.TimeZone,
-				Primary:  c.Primary,
+				ID:         c.Id,
+				Summary:    c.Summary,
+				TimeZone:   c.TimeZone,
+				Primary:    c.Primary,
+				AccessRole: c.AccessRole,
 			})
 		}
 		if res.NextPageToken == "" {
@@ -770,6 +771,46 @@ func (m *Manager) ListCalendars(ctx context.Context, account string) ([]Calendar
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Summary < out[j].Summary })
 	return out, nil
+}
+
+// WatchEvents opens a push-notification channel on one calendar's events
+// (Google Calendar's events.watch): Google posts to address (HTTPS) each
+// time the calendar's events change, with channelID, the returned resource
+// ID and token in the X-Goog-Channel-* headers. ttl asks for the channel's
+// life; Google may give less, and the returned Expiration says when it ends.
+func (m *Manager) WatchEvents(ctx context.Context, account, calendarID, channelID, address, token string, ttl time.Duration) (WatchChannel, error) {
+	client, err := m.Resolve(account)
+	if err != nil {
+		return WatchChannel{}, err
+	}
+	if strings.TrimSpace(calendarID) == "" || strings.TrimSpace(channelID) == "" || strings.TrimSpace(address) == "" {
+		return WatchChannel{}, ErrInvalidInput
+	}
+	ch := &calendarapi.Channel{Id: channelID, Type: "web_hook", Address: address, Token: token}
+	if ttl > 0 {
+		ch.Params = map[string]string{"ttl": fmt.Sprintf("%d", int64(ttl/time.Second))}
+	}
+	res, err := client.calendar.Events.Watch(calendarID, ch).Context(ctx).Do()
+	if err != nil {
+		return WatchChannel{}, err
+	}
+	out := WatchChannel{ID: res.Id, ResourceID: res.ResourceId, Address: address, Token: token}
+	if res.Expiration > 0 {
+		out.Expiration = time.UnixMilli(res.Expiration).UTC()
+	}
+	return out, nil
+}
+
+// StopChannel stops a push-notification channel (channels.stop).
+func (m *Manager) StopChannel(ctx context.Context, account, channelID, resourceID string) error {
+	client, err := m.Resolve(account)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(channelID) == "" || strings.TrimSpace(resourceID) == "" {
+		return ErrInvalidInput
+	}
+	return client.calendar.Channels.Stop(&calendarapi.Channel{Id: channelID, ResourceId: resourceID}).Context(ctx).Do()
 }
 
 // ListEventsOption narrows a ListEvents call.
