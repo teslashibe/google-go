@@ -3,6 +3,7 @@ package google
 import (
 	calendarapi "google.golang.org/api/calendar/v3"
 	driveapi "google.golang.org/api/drive/v3"
+	"time"
 )
 
 // AccountInfo describes one configured account alias.
@@ -83,6 +84,25 @@ type CalendarSummary struct {
 	Summary  string `json:"summary,omitempty"`
 	TimeZone string `json:"time_zone,omitempty"`
 	Primary  bool   `json:"primary,omitempty"`
+	// AccessRole is the account's role on the calendar: owner, writer,
+	// reader or freeBusyReader. Events can be written with owner or writer.
+	AccessRole string `json:"access_role,omitempty"`
+}
+
+// CanWrite reports whether the account can create events on the calendar.
+func (c CalendarSummary) CanWrite() bool {
+	return c.AccessRole == "owner" || c.AccessRole == "writer"
+}
+
+// WatchChannel is a Google Calendar push-notification channel on a
+// calendar's events: Google posts to Address when they change, until
+// Expiration, with the channel's ID, ResourceID and Token in the headers.
+type WatchChannel struct {
+	ID         string    `json:"id"`
+	ResourceID string    `json:"resource_id"`
+	Address    string    `json:"address"`
+	Token      string    `json:"token,omitempty"`
+	Expiration time.Time `json:"expiration"`
 }
 
 // CalendarEventsPage is a cursor-paginated calendar event page.
