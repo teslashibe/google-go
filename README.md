@@ -160,7 +160,7 @@ spreadsheet's id or its `docs.google.com/spreadsheets/d/…` URL.
 |---|---|
 | `google_sheets_tabs` | `account`, `spreadsheet_id`: the spreadsheet's title, URL and tabs, each `{id, title, index, type, rows, columns, hidden}` (`id` is the tab's `gid`). |
 | `google_sheets_read` | `account`, `spreadsheet_id`, `range` (A1, such as `Pipeline!A1:F50`, `Pipeline!A:F`, or a tab's name), `render` (`formatted`, the default, as Sheets shows them; `unformatted`, plain numbers; `formula`, formulas as written), `limit` (1-5000 rows, default 500): `{range, values, total_rows, truncated}`, row by row. Google leaves out trailing empty rows and cells. |
-| `google_sheets_append` | `account`, `spreadsheet_id`, `range`, `rows`, `input`, `formulas`: adds the rows after the table Google finds in the range (`Pipeline` or `Pipeline!A:F`), inserting rows so nothing below the table is overwritten. Answers the range written and the table's range. |
+| `google_sheets_append` | `account`, `spreadsheet_id`, `range`, `rows`, `input`, `formulas`: adds the rows after the table Google finds in the range (`Pipeline` or `Pipeline!A:F`: the first block of filled rows), inserting whole rows so nothing below the table is overwritten (cells beside the new rows move down with them). Answers the range written and the table's range. |
 | `google_sheets_update` | `account`, `spreadsheet_id`, `range`, `rows`, `input`, `formulas`: writes the rows into the range from its top-left cell. |
 
 `rows` is a list of rows, each a list of cells: text, a number, `true` or
@@ -169,17 +169,28 @@ rows and 10,000 cells a call, each cell up to 50,000 characters. A list or an
 object in a cell is refused before Google is called.
 
 `input` is `user_entered` (the default: each value is parsed as a person
-typing it, so `12.5%` or `2026-12-02` becomes a number or a date) or `raw`
-(each value is stored exactly as given). With `user_entered`, text that would
-start a formula (`=`, `+`, `-` or `@`, other than a plain number such as `-12`
-or `+3%`) is written as text, by Sheets' leading apostrophe, unless
-`formulas` is `true`. A value copied from an email or a page so never runs as
-a formula: `IMPORTXML`, `IMPORTDATA` or `IMAGE` would send the sheet's cells to
-the address it names. `formulas` takes `user_entered` input only.
+typing it, so `12.5%` or `2026-12-02` becomes a number or a date, and a
+leading apostrophe marks text and isn't stored) or `raw` (each value is
+stored exactly as given). With `user_entered`, text that could start a
+formula is written as text, by Sheets' leading apostrophe, unless `formulas`
+is `true`: text whose first character, past any spaces, control or invisible
+characters, is `=` or `@` (or their full-width forms), or `+` or `-` (or
+full-width `＋` `－`) not starting a number such as `-12`, `-$1,200.00`,
+`-1.234,56` or `+3%`. A phone number such as `+1 555 0100`, which Sheets
+would read as a broken formula, is kept as text too. A value copied from an
+email or a page so never runs as a formula: `IMPORTXML`, `IMPORTDATA` or
+`IMAGE` would send the sheet's cells to the address it names. `formulas`
+takes `user_entered` input only.
 
-The Sheets calls need the `spreadsheets` scope (`google.SheetsScopes()`),
-which the default scopes include. A Google refusal for its rate limit is tried
-again as for Contacts. The Sheets client uses the account's own token source
+A range without a tab that reads as cells (`Q4`, `FY2026`, `A1:C9`) is, to
+Sheets, those cells of the first tab. When it is also the name of one of the
+spreadsheet's tabs, it is sent as that tab, quoted (`'Q4'`), after one read
+of the tabs' names. A read answers at most `limit` rows, but Google sends the
+whole range first: name a smaller range to read a large tab.
+
+The Sheets calls need the `spreadsheets` scope (`google.SheetsScopes()`), or
+`drive`, which the Sheets API takes too; the default scopes include both. A
+Google refusal for its rate limit is tried again as for Contacts. The Sheets client uses the account's own token source
 and the context's `oauth2.HTTPClient`, and follows an `option.WithEndpoint` the
 Manager was built with.
 
@@ -188,8 +199,9 @@ Manager was built with.
 Credentials stored in `~/.google-mcp/`:
 
 The Docs API, Sheets and Contacts scopes are included in the default OAuth
-scopes. Accounts authenticated before Docs, Sheets or Contacts support was
-added may need to be authenticated again to grant the new scopes.
+scopes. Accounts authenticated before Docs or Contacts support was added may
+need to be authenticated again to grant the new scopes (Sheets works with the
+`drive` scope they already granted).
 
 ```
 ~/.google-mcp/

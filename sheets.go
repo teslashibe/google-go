@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/oauth2"
@@ -17,16 +18,19 @@ import (
 // Google Sheets, for one account at a time: list a spreadsheet's tabs, read a
 // range, append rows after a table, and write a range.
 //
-// The calls need the spreadsheets scope, which the default consent asks for.
-// An account consented before Sheets support needs to consent again to grant
-// it.
+// The calls need the spreadsheets scope, or drive, which the Sheets API takes
+// too; the default consent asks for both.
 //
 // Writes are parsed as a person typing them (numbers, dates and percentages
 // become numbers) unless the input is raw. Text that would start a formula
-// (=, +, - or @, other than a plain number) is written as text unless the
-// call asks for formulas, so a value copied from a message or a page never
-// runs as a formula; IMPORTXML or IMAGE, for one, would send the sheet's
-// cells to the address it names.
+// (=, @, or + or - other than a number such as -12, -$500 or +3%, their
+// full-width forms too, after any spaces or invisible characters) is written
+// as text unless the call asks for formulas, so a value copied from a message
+// or a page never runs as a formula; IMPORTXML or IMAGE, for one, would send
+// the sheet's cells to the address it names.
+//
+// A range that is a tab's bare name and also reads as a cell (Q4, FY2026) is
+// sent quoted, so Sheets takes the tab rather than that cell of the first tab.
 
 func init() {
 	// The default consent covers every API this package has tools for.
@@ -76,9 +80,15 @@ const (
 var (
 	// spreadsheetIDPattern is a spreadsheet's id, as in its URL.
 	spreadsheetIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{10,128}$`)
-	// plainNumber is a value a person types as a number, with an optional
-	// sign, thousands commas, decimals, exponent or percent.
-	plainNumber = regexp.MustCompile(`^[+-]?(\d[\d,]*(\.\d*)?|\.\d+)([eE][+-]?\d+)?%?$`)
+	// signedNumber is signed text a person types as a number: the sign, a
+	// currency symbol before or after, digits with any locale's separators
+	// (1,200.50, 1.234,56, 12:30), an exponent, a percent. A space may stand
+	// beside the sign or the currency, never between digits (+1 555 0100 is
+	// a phone number, which Sheets would read as a broken formula).
+	signedNumber = regexp.MustCompile(`^[+-]\p{Zs}?\p{Sc}?\p{Zs}?[0-9.,:'’]*[0-9][0-9.,:'’]*([eE][+-]?[0-9]+)?(\p{Zs}?\p{Sc}|%)?$`)
+	// cellLike is a bare range Sheets reads as cells: A1, FY2026, A1:C9,
+	// A:C or 2:9.
+	cellLike = regexp.MustCompile(`^([A-Za-z]{1,3}[0-9]+(:[A-Za-z]{1,3}[0-9]*)?|[A-Za-z]{1,3}:[A-Za-z]{1,3}|[0-9]+:[0-9]+)$`)
 )
 
 // Spreadsheet is a spreadsheet's title and its tabs.
@@ -219,6 +229,9 @@ func (m *Manager) ReadSheetRange(ctx context.Context, account, spreadsheetID str
 	if err != nil {
 		return SheetValues{}, err
 	}
+	if rng, err = tabRange(ctx, svc, id, rng); err != nil {
+		return SheetValues{}, err
+	}
 	res, err := withBackoff(ctx, func() (*sheetsapi.ValueRange, error) {
 		call := svc.Spreadsheets.Values.Get(id, rng).MajorDimension("ROWS").ValueRenderOption(render)
 		if render != "FORMATTED_VALUE" {
@@ -246,7 +259,8 @@ func (m *Manager) ReadSheetRange(ctx context.Context, account, spreadsheetID str
 
 // AppendSheetRows adds rows after the table req.Range finds: Google looks for
 // the table in the range and writes the rows below its last row, inserting
-// new rows so nothing below the table is overwritten.
+// whole new rows so nothing below the table is overwritten (cells beside the
+// new rows move down with them).
 func (m *Manager) AppendSheetRows(ctx context.Context, account, spreadsheetID string, req SheetWriteRequest) (SheetWriteResult, error) {
 	id, rng, input, rows, err := cleanSheetWrite(spreadsheetID, req)
 	if err != nil {
@@ -254,6 +268,9 @@ func (m *Manager) AppendSheetRows(ctx context.Context, account, spreadsheetID st
 	}
 	svc, err := m.sheetsFor(ctx, account)
 	if err != nil {
+		return SheetWriteResult{}, err
+	}
+	if rng, err = tabRange(ctx, svc, id, rng); err != nil {
 		return SheetWriteResult{}, err
 	}
 	res, err := withBackoff(ctx, func() (*sheetsapi.AppendValuesResponse, error) {
@@ -279,6 +296,9 @@ func (m *Manager) UpdateSheetRange(ctx context.Context, account, spreadsheetID s
 	}
 	svc, err := m.sheetsFor(ctx, account)
 	if err != nil {
+		return SheetWriteResult{}, err
+	}
+	if rng, err = tabRange(ctx, svc, id, rng); err != nil {
 		return SheetWriteResult{}, err
 	}
 	res, err := withBackoff(ctx, func() (*sheetsapi.UpdateValuesResponse, error) {
@@ -348,8 +368,30 @@ func cleanSpreadsheetID(raw string) (string, error) {
 
 func cleanSheetRange(raw string) (string, error) {
 	rng := strings.TrimSpace(raw)
-	if rng == "" || utf8.RuneCountInString(rng) > sheetRangeMax || hasControl(rng) {
+	if strings.Trim(rng, ".") == "" || utf8.RuneCountInString(rng) > sheetRangeMax || hasControl(rng) {
 		return "", fmt.Errorf("%w: range is an A1 range such as Pipeline!A1:F50 or a tab's name, up to %d characters", ErrInvalidInput, sheetRangeMax)
+	}
+	return rng, nil
+}
+
+// tabRange is the range to send: a bare range that reads as cells (Q4,
+// FY2026) but is the name of one of the spreadsheet's tabs is that tab,
+// quoted, as Sheets would otherwise read that cell of the first tab. Any other
+// range goes as it is, a named range too.
+func tabRange(ctx context.Context, svc *sheetsapi.Service, id, rng string) (string, error) {
+	if !cellLike.MatchString(rng) {
+		return rng, nil
+	}
+	res, err := withBackoff(ctx, func() (*sheetsapi.Spreadsheet, error) {
+		return svc.Spreadsheets.Get(id).Fields("sheets.properties.title").Context(ctx).Do()
+	})
+	if err != nil {
+		return "", err
+	}
+	for _, s := range res.Sheets {
+		if s != nil && s.Properties != nil && strings.EqualFold(s.Properties.Title, rng) {
+			return "'" + strings.ReplaceAll(s.Properties.Title, "'", "''") + "'", nil
+		}
 	}
 	return rng, nil
 }
@@ -404,11 +446,11 @@ func cleanSheetWrite(spreadsheetID string, req SheetWriteRequest) (id, rng, inpu
 				}
 				out[c] = x
 			case string:
-				if utf8.RuneCountInString(x) > sheetCellMax {
-					return "", "", "", nil, fmt.Errorf("%w: rows[%d][%d] is over %d characters", ErrInvalidInput, r, c, sheetCellMax)
-				}
 				if input == "USER_ENTERED" && !req.Formulas && startsFormula(x) {
 					x = "'" + x
+				}
+				if utf8.RuneCountInString(x) > sheetCellMax {
+					return "", "", "", nil, fmt.Errorf("%w: rows[%d][%d] is over %d characters", ErrInvalidInput, r, c, sheetCellMax)
 				}
 				out[c] = x
 			default:
@@ -420,13 +462,21 @@ func cleanSheetWrite(spreadsheetID string, req SheetWriteRequest) (id, rng, inpu
 	return id, rng, input, rows, nil
 }
 
-// startsFormula reports text Sheets would read as a formula when typed: its
-// first character (after spaces) is =, +, - or @, and it isn't a plain number
-// such as -12.5 or +3%.
+// startsFormula reports text Sheets could read as a formula when typed: past
+// any spaces, control or invisible characters, its first is =, @, their
+// full-width forms or full-width + or -, or + or - that doesn't start a
+// number (signedNumber). Taking too much for a formula costs nothing: the
+// apostrophe only keeps the text as text.
 func startsFormula(s string) bool {
-	t := strings.TrimLeft(s, " \t\r\n")
-	if t == "" || !strings.ContainsRune("=+-@", rune(t[0])) {
-		return false
+	t := strings.TrimLeftFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	})
+	r, _ := utf8.DecodeRuneInString(t)
+	switch r {
+	case '=', '@', '＝', '＠', '＋', '－':
+		return true
+	case '+', '-':
+		return !signedNumber.MatchString(strings.TrimRightFunc(t, unicode.IsSpace))
 	}
-	return !plainNumber.MatchString(strings.TrimSpace(t))
+	return false
 }
