@@ -1,6 +1,6 @@
 # google-go
 
-Multi-account Google client (Gmail + Calendar + Drive + Docs + Contacts) for Go, with MCP tool exposure via [`mcptool`](https://github.com/teslashibe/mcptool).
+Multi-account Google client (Gmail + Calendar + Drive + Docs + Sheets + Contacts) for Go, with MCP tool exposure via [`mcptool`](https://github.com/teslashibe/mcptool).
 
 Manage N Google accounts (personal, work, side-project, …) from a single `*Manager` instance. Every MCP tool takes an `account` parameter (alias or email) so agents can operate across all your inboxes and calendars seamlessly.
 
@@ -12,6 +12,7 @@ Manage N Google accounts (personal, work, side-project, …) from a single `*Man
 - **Drive API v3** — list/search files, read/export, create, update, delete
 - **Drive comments** — add and list document-level comments on Drive files and Google Docs
 - **Docs API v1** — structured, revision-safe text replacement without wholesale document conversion
+- **Sheets API v4** — list a spreadsheet's tabs, read a range, append rows after a table, write a range
 - **People API v1 (Google Contacts)** — search, read, add or fill in a contact by name and email, labels, "other contacts"
 - **Unified views** — cross-account inbox search and merged calendar agenda
 - **OAuth2 auto-refresh** — handles token lifecycle transparently
@@ -76,6 +77,7 @@ All tools are prefixed by service:
 - `google_calendar_*` — calendar operations (events, free/busy, RSVP, etc.)
 - `google_drive_*` — drive file operations (list/read/create/update/delete)
 - `google_docs_*` — structured Docs edits and comment-based change proposals
+- `google_sheets_*` — Google Sheets tabs, reads and writes
 - `google_contacts_*` and `google_other_contacts_list` — Google Contacts
 
 Calendar event fields beyond the event payload:
@@ -149,13 +151,45 @@ Google's `Retry-After` up to 30 seconds, never past the call's deadline. The Peo
 the context's `oauth2.HTTPClient`, as the other APIs do, and follows an
 `option.WithEndpoint` the Manager was built with.
 
+## Sheets
+The Sheets tools work on one account's spreadsheets through the Sheets API.
+Each takes `account`, as the Gmail tools do, and `spreadsheet_id`: the
+spreadsheet's id or its `docs.google.com/spreadsheets/d/…` URL.
+
+| Tool | Does |
+|---|---|
+| `google_sheets_tabs` | `account`, `spreadsheet_id`: the spreadsheet's title, URL and tabs, each `{id, title, index, type, rows, columns, hidden}` (`id` is the tab's `gid`). |
+| `google_sheets_read` | `account`, `spreadsheet_id`, `range` (A1, such as `Pipeline!A1:F50`, `Pipeline!A:F`, or a tab's name), `render` (`formatted`, the default, as Sheets shows them; `unformatted`, plain numbers; `formula`, formulas as written), `limit` (1-5000 rows, default 500): `{range, values, total_rows, truncated}`, row by row. Google leaves out trailing empty rows and cells. |
+| `google_sheets_append` | `account`, `spreadsheet_id`, `range`, `rows`, `input`, `formulas`: adds the rows after the table Google finds in the range (`Pipeline` or `Pipeline!A:F`), inserting rows so nothing below the table is overwritten. Answers the range written and the table's range. |
+| `google_sheets_update` | `account`, `spreadsheet_id`, `range`, `rows`, `input`, `formulas`: writes the rows into the range from its top-left cell. |
+
+`rows` is a list of rows, each a list of cells: text, a number, `true` or
+`false`, or `null`, which leaves a cell as it is (`""` empties it); 1 to 1000
+rows and 10,000 cells a call, each cell up to 50,000 characters. A list or an
+object in a cell is refused before Google is called.
+
+`input` is `user_entered` (the default: each value is parsed as a person
+typing it, so `12.5%` or `2026-12-02` becomes a number or a date) or `raw`
+(each value is stored exactly as given). With `user_entered`, text that would
+start a formula (`=`, `+`, `-` or `@`, other than a plain number such as `-12`
+or `+3%`) is written as text, by Sheets' leading apostrophe, unless
+`formulas` is `true`. A value copied from an email or a page so never runs as
+a formula: `IMPORTXML`, `IMPORTDATA` or `IMAGE` would send the sheet's cells to
+the address it names. `formulas` takes `user_entered` input only.
+
+The Sheets calls need the `spreadsheets` scope (`google.SheetsScopes()`),
+which the default scopes include. A Google refusal for its rate limit is tried
+again as for Contacts. The Sheets client uses the account's own token source
+and the context's `oauth2.HTTPClient`, and follows an `option.WithEndpoint` the
+Manager was built with.
+
 ## Configuration
 
 Credentials stored in `~/.google-mcp/`:
 
-The Docs API and Contacts scopes are included in the default OAuth scopes.
-Accounts authenticated before Docs or Contacts support was added may need to
-be authenticated again to grant the new scopes.
+The Docs API, Sheets and Contacts scopes are included in the default OAuth
+scopes. Accounts authenticated before Docs, Sheets or Contacts support was
+added may need to be authenticated again to grant the new scopes.
 
 ```
 ~/.google-mcp/
