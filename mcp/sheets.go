@@ -31,6 +31,31 @@ type sheetsWriteInput struct {
 	Formulas      bool    `json:"formulas,omitempty" jsonschema:"description=write text starting with = (or + or - or @) as a formula; off it is written as text"`
 }
 
+type sheetsAddTabInput struct {
+	Account       string `json:"account" jsonschema:"description=account alias or email,required"`
+	SpreadsheetID string `json:"spreadsheet_id" jsonschema:"description=the spreadsheet's id or its docs.google.com/spreadsheets/d/ URL,required"`
+	Title         string `json:"title" jsonschema:"description=the new tab's name: 1 to 100 characters and not another tab's (ignoring case),required"`
+	Index         *int64 `json:"index,omitempty" jsonschema:"description=0-based position among the tabs; left out or past the last tab it goes last,minimum=0"`
+	Rows          int64  `json:"rows,omitempty" jsonschema:"description=rows in the tab's grid,minimum=1,default=1000"`
+	Columns       int64  `json:"columns,omitempty" jsonschema:"description=columns in the tab's grid,minimum=1,default=26"`
+}
+
+type sheetsRenameTabInput struct {
+	Account       string `json:"account" jsonschema:"description=account alias or email,required"`
+	SpreadsheetID string `json:"spreadsheet_id" jsonschema:"description=the spreadsheet's id or its docs.google.com/spreadsheets/d/ URL,required"`
+	Tab           string `json:"tab,omitempty" jsonschema:"description=the tab's current title; give this or tab_id but not both"`
+	TabID         *int64 `json:"tab_id,omitempty" jsonschema:"description=the tab's id (its gid as google_sheets_tabs answers it); give this or tab but not both"`
+	Title         string `json:"title" jsonschema:"description=the tab's new name: 1 to 100 characters and not another tab's (ignoring case),required"`
+}
+
+func sheetsAddTab(ctx context.Context, m *google.Manager, in sheetsAddTabInput) (any, error) {
+	return m.AddSheetTab(ctx, in.Account, in.SpreadsheetID, google.SheetTabAdd{Title: in.Title, Index: in.Index, Rows: in.Rows, Columns: in.Columns})
+}
+
+func sheetsRenameTab(ctx context.Context, m *google.Manager, in sheetsRenameTabInput) (any, error) {
+	return m.RenameSheetTab(ctx, in.Account, in.SpreadsheetID, google.SheetTabRename{Tab: in.Tab, TabID: in.TabID, Title: in.Title})
+}
+
 func sheetsTabs(ctx context.Context, m *google.Manager, in sheetsTabsInput) (any, error) {
 	return m.ListSheetTabs(ctx, in.Account, in.SpreadsheetID)
 }
@@ -57,6 +82,18 @@ var sheetsTools = []mcptool.Tool{
 		"List a Google Sheets spreadsheet's title and its tabs, with each tab's id and size",
 		"ListSheetTabs",
 		sheetsTabs,
+	),
+	mcptool.Define[*google.Manager, sheetsAddTabInput](
+		"google_sheets_add_tab",
+		"Add a tab to an existing Google Sheets spreadsheet, last or at an index, and answer it with its id",
+		"AddSheetTab",
+		sheetsAddTab,
+	),
+	mcptool.Define[*google.Manager, sheetsRenameTabInput](
+		"google_sheets_rename_tab",
+		"Rename a tab of a Google Sheets spreadsheet, found by its current title (tab) or its id (tab_id)",
+		"RenameSheetTab",
+		sheetsRenameTab,
 	),
 	mcptool.Define[*google.Manager, sheetsReadInput](
 		"google_sheets_read",

@@ -12,7 +12,7 @@ Manage N Google accounts (personal, work, side-project, …) from a single `*Man
 - **Drive API v3** — list/search files, read/export, create, update, delete
 - **Drive comments** — add and list document-level comments on Drive files and Google Docs
 - **Docs API v1** — structured, revision-safe text replacement without wholesale document conversion
-- **Sheets API v4** — list a spreadsheet's tabs, read a range, append rows after a table, write a range
+- **Sheets API v4** — list, add and rename a spreadsheet's tabs, read a range, append rows after a table, write a range
 - **People API v1 (Google Contacts)** — search, read, add or fill in a contact by name and email, labels, "other contacts"
 - **Unified views** — cross-account inbox search and merged calendar agenda
 - **OAuth2 auto-refresh** — handles token lifecycle transparently
@@ -77,7 +77,7 @@ All tools are prefixed by service:
 - `google_calendar_*` — calendar operations (events, free/busy, RSVP, etc.)
 - `google_drive_*` — drive file operations (list/read/create/update/delete)
 - `google_docs_*` — structured Docs edits and comment-based change proposals
-- `google_sheets_*` — Google Sheets tabs, reads and writes
+- `google_sheets_*` — Google Sheets tabs (list, add, rename), reads and writes
 - `google_contacts_*` and `google_other_contacts_list` — Google Contacts
 
 Calendar event fields beyond the event payload:
@@ -159,6 +159,8 @@ spreadsheet's id or its `docs.google.com/spreadsheets/d/…` URL.
 | Tool | Does |
 |---|---|
 | `google_sheets_tabs` | `account`, `spreadsheet_id`: the spreadsheet's title, URL and tabs, each `{id, title, index, type, rows, columns, hidden}` (`id` is the tab's `gid`). |
+| `google_sheets_add_tab` | `account`, `spreadsheet_id`, `title` (required), `index` (0-based position; left out, or past the last tab, it goes last), `rows` and `columns` (the grid's size, default Google's 1000 by 26): adds the tab with one `spreadsheets.batchUpdate` `addSheet` and answers it as `google_sheets_tabs` does, `{id, title, index, type, rows, columns, hidden}`. Add a header row afterwards with `google_sheets_update`. |
+| `google_sheets_rename_tab` | `account`, `spreadsheet_id`, exactly one of `tab` (the tab's current title) or `tab_id` (its `gid`), and `title` (the new name): renames the tab with one `updateSheetProperties` (`fields: title`) and answers it in the same shape, with its new title. |
 | `google_sheets_read` | `account`, `spreadsheet_id`, `range` (A1, such as `Pipeline!A1:F50`, `Pipeline!A:F`, or a tab's name), `render` (`formatted`, the default, as Sheets shows them; `unformatted`, plain numbers; `formula`, formulas as written), `limit` (1-5000 rows, default 500): `{range, values, total_rows, truncated}`, row by row. Google leaves out trailing empty rows and cells. |
 | `google_sheets_append` | `account`, `spreadsheet_id`, `range`, `rows`, `input`, `formulas`: adds the rows after the table Google finds in the range (`Pipeline` or `Pipeline!A:F`: the first block of filled rows), inserting whole rows so nothing below the table is overwritten (cells beside the new rows move down with them). Answers the range written and the table's range. |
 | `google_sheets_update` | `account`, `spreadsheet_id`, `range`, `rows`, `input`, `formulas`: writes the rows into the range from its top-left cell. |
@@ -181,6 +183,15 @@ would read as a broken formula, is kept as text too. A value copied from an
 email or a page so never runs as a formula: `IMPORTXML`, `IMPORTDATA` or
 `IMAGE` would send the sheet's cells to the address it names. `formulas`
 takes `user_entered` input only.
+
+A tab's title is 1 to 100 characters, spaces around it dropped, and no other
+tab's: Sheets compares titles ignoring case, so `pipeline` clashes with
+`Pipeline` (a tab may change its own title's case). The add and rename tools
+read the tabs first and refuse an empty, too long or used title before any
+write, naming the problem; a `tab` or `tab_id` that matches no tab is refused
+with the spreadsheet's tabs listed. Another writer taking the same title
+between that read and the write gets Google's 400 back, not a retry. There is
+no tool to delete a tab.
 
 A range without a tab that reads as cells (`Q4`, `FY2026`, `A1:C9`) is, to
 Sheets, those cells of the first tab. When it is also the name of one of the
