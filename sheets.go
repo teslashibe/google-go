@@ -1,11 +1,13 @@
 package google
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,8 +17,9 @@ import (
 	sheetsapi "google.golang.org/api/sheets/v4"
 )
 
-// Google Sheets, for one account at a time: list a spreadsheet's tabs, read a
-// range, append rows after a table, and write a range.
+// Google Sheets, for one account at a time: list, add and rename a
+// spreadsheet's tabs, read a range, append rows after a table, and write a
+// range.
 //
 // The calls need the spreadsheets scope, or drive, which the Sheets API takes
 // too; the default consent asks for both.
@@ -174,6 +177,11 @@ func (m *Manager) ListSheetTabs(ctx context.Context, account, spreadsheetID stri
 	if err != nil {
 		return Spreadsheet{}, err
 	}
+	return listTabs(ctx, svc, id)
+}
+
+// listTabs reads a spreadsheet's title and its tabs.
+func listTabs(ctx context.Context, svc *sheetsapi.Service, id string) (Spreadsheet, error) {
 	res, err := withBackoff(ctx, func() (*sheetsapi.Spreadsheet, error) {
 		return svc.Spreadsheets.Get(id).
 			Fields("spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title,index,sheetType,hidden,gridProperties(rowCount,columnCount))").
@@ -310,6 +318,183 @@ func (m *Manager) UpdateSheetRange(ctx context.Context, account, spreadsheetID s
 	}
 	return SheetWriteResult{SpreadsheetID: id, UpdatedRange: res.UpdatedRange, UpdatedRows: res.UpdatedRows,
 		UpdatedColumns: res.UpdatedColumns, UpdatedCells: res.UpdatedCells}, nil
+}
+
+// SheetTabAdd is a tab to add to a spreadsheet.
+type SheetTabAdd struct {
+	// Title is the tab's name: 1 to 100 characters, not another tab's
+	// (compared case-insensitively, as Sheets does).
+	Title string `json:"title"`
+	// Index is the tab's 0-based position; nil puts it last, as does an
+	// index past the last tab.
+	Index *int64 `json:"index,omitempty"`
+	// Rows and Columns are the grid's size; 0 is Google's default, 1000 rows
+	// by 26 columns.
+	Rows    int64 `json:"rows,omitempty"`
+	Columns int64 `json:"columns,omitempty"`
+}
+
+// SheetTabRename names a tab, by exactly one of its current title (Tab) or
+// its gid (TabID), and its new title.
+type SheetTabRename struct {
+	Tab   string `json:"tab,omitempty"`
+	TabID *int64 `json:"tab_id,omitempty"`
+	// Title is the new name: 1 to 100 characters, not another tab's
+	// (compared case-insensitively, as Sheets does).
+	Title string `json:"title"`
+}
+
+const (
+	// sheetTitleMax is Google's limit on a tab's title, in characters.
+	sheetTitleMax = 100
+	// sheetGridCellsMax is Google's limit on a spreadsheet's cells.
+	sheetGridCellsMax = 10_000_000
+)
+
+// AddSheetTab adds a tab to an existing spreadsheet and answers it as
+// ListSheetTabs does. A title another tab has is refused before the write.
+func (m *Manager) AddSheetTab(ctx context.Context, account, spreadsheetID string, req SheetTabAdd) (SheetTab, error) {
+	id, err := cleanSpreadsheetID(spreadsheetID)
+	if err != nil {
+		return SheetTab{}, err
+	}
+	title, err := cleanSheetTitle(req.Title)
+	if err != nil {
+		return SheetTab{}, err
+	}
+	if req.Index != nil && *req.Index < 0 {
+		return SheetTab{}, fmt.Errorf("%w: index is a 0-based position, 0 or more", ErrInvalidInput)
+	}
+	if req.Rows < 0 || req.Columns < 0 {
+		return SheetTab{}, fmt.Errorf("%w: rows and columns are 1 or more, or left out for Google's 1000 by 26", ErrInvalidInput)
+	}
+	if rows, cols := cmp.Or(req.Rows, 1000), cmp.Or(req.Columns, 26); rows > sheetGridCellsMax || cols > sheetGridCellsMax || rows*cols > sheetGridCellsMax {
+		return SheetTab{}, fmt.Errorf("%w: rows times columns is over Google's %d cells", ErrInvalidInput, sheetGridCellsMax)
+	}
+	svc, err := m.sheetsFor(ctx, account)
+	if err != nil {
+		return SheetTab{}, err
+	}
+	book, err := listTabs(ctx, svc, id)
+	if err != nil {
+		return SheetTab{}, err
+	}
+	if err := titleFree(book.Tabs, title, -1); err != nil {
+		return SheetTab{}, err
+	}
+	props := &sheetsapi.SheetProperties{Title: title}
+	if req.Index != nil {
+		// Past the last tab is last, as Sheets places it. Index 0 is sent too.
+		props.Index = min(*req.Index, int64(len(book.Tabs)))
+		props.ForceSendFields = []string{"Index"}
+	}
+	if req.Rows > 0 || req.Columns > 0 {
+		props.GridProperties = &sheetsapi.GridProperties{RowCount: req.Rows, ColumnCount: req.Columns}
+	}
+	res, err := withBackoff(ctx, func() (*sheetsapi.BatchUpdateSpreadsheetResponse, error) {
+		return svc.Spreadsheets.BatchUpdate(id, &sheetsapi.BatchUpdateSpreadsheetRequest{
+			Requests: []*sheetsapi.Request{{AddSheet: &sheetsapi.AddSheetRequest{Properties: props}}},
+		}).Context(ctx).Do()
+	})
+	if err != nil {
+		return SheetTab{}, err
+	}
+	if len(res.Replies) == 0 || res.Replies[0] == nil || res.Replies[0].AddSheet == nil || res.Replies[0].AddSheet.Properties == nil {
+		return SheetTab{}, fmt.Errorf("google sheets: the add answered no tab")
+	}
+	p := res.Replies[0].AddSheet.Properties
+	tab := SheetTab{ID: p.SheetId, Title: p.Title, Index: p.Index, Type: p.SheetType, Hidden: p.Hidden}
+	if p.GridProperties != nil {
+		tab.Rows, tab.Columns = p.GridProperties.RowCount, p.GridProperties.ColumnCount
+	}
+	return tab, nil
+}
+
+// RenameSheetTab renames a tab, found by its current title or its gid, and
+// answers it as ListSheetTabs does. A tab that isn't there, or a title
+// another tab has, is refused before the write.
+func (m *Manager) RenameSheetTab(ctx context.Context, account, spreadsheetID string, req SheetTabRename) (SheetTab, error) {
+	id, err := cleanSpreadsheetID(spreadsheetID)
+	if err != nil {
+		return SheetTab{}, err
+	}
+	current := strings.TrimSpace(req.Tab)
+	if (current == "") == (req.TabID == nil) {
+		return SheetTab{}, fmt.Errorf("%w: give exactly one of tab (the tab's current title) or tab_id (its gid)", ErrInvalidInput)
+	}
+	title, err := cleanSheetTitle(req.Title)
+	if err != nil {
+		return SheetTab{}, err
+	}
+	svc, err := m.sheetsFor(ctx, account)
+	if err != nil {
+		return SheetTab{}, err
+	}
+	book, err := listTabs(ctx, svc, id)
+	if err != nil {
+		return SheetTab{}, err
+	}
+	at := slices.IndexFunc(book.Tabs, func(t SheetTab) bool {
+		if req.TabID != nil {
+			return t.ID == *req.TabID
+		}
+		return strings.EqualFold(t.Title, current)
+	})
+	if at < 0 {
+		titles := make([]string, len(book.Tabs))
+		for i, t := range book.Tabs {
+			titles[i] = fmt.Sprintf("%q (id %d)", t.Title, t.ID)
+		}
+		which := "tab_id"
+		if req.TabID == nil {
+			which = "tab"
+		}
+		return SheetTab{}, fmt.Errorf("%w: %s matches no tab; the spreadsheet's tabs are %s", ErrInvalidInput, which, strings.Join(titles, ", "))
+	}
+	tab := book.Tabs[at]
+	if err := titleFree(book.Tabs, title, tab.ID); err != nil {
+		return SheetTab{}, err
+	}
+	_, err = withBackoff(ctx, func() (*sheetsapi.BatchUpdateSpreadsheetResponse, error) {
+		return svc.Spreadsheets.BatchUpdate(id, &sheetsapi.BatchUpdateSpreadsheetRequest{
+			Requests: []*sheetsapi.Request{{UpdateSheetProperties: &sheetsapi.UpdateSheetPropertiesRequest{
+				// Gid 0, the first tab's, is sent too.
+				Properties: &sheetsapi.SheetProperties{SheetId: tab.ID, Title: title, ForceSendFields: []string{"SheetId"}},
+				Fields:     "title",
+			}}},
+		}).Context(ctx).Do()
+	})
+	if err != nil {
+		return SheetTab{}, err
+	}
+	tab.Title = title
+	return tab, nil
+}
+
+// cleanSheetTitle is a tab's title, without spaces around it: 1 to 100
+// characters, no control characters.
+func cleanSheetTitle(raw string) (string, error) {
+	title := strings.TrimSpace(raw)
+	switch {
+	case title == "":
+		return "", fmt.Errorf("%w: title is empty; give the tab a name", ErrInvalidInput)
+	case utf8.RuneCountInString(title) > sheetTitleMax:
+		return "", fmt.Errorf("%w: title is over %d characters, Google's limit for a tab's name", ErrInvalidInput, sheetTitleMax)
+	case hasControl(title):
+		return "", fmt.Errorf("%w: title holds a control character such as a newline", ErrInvalidInput)
+	}
+	return title, nil
+}
+
+// titleFree refuses a title a tab other than self (a gid; -1 for none) has,
+// compared case-insensitively, as Sheets does.
+func titleFree(tabs []SheetTab, title string, self int64) error {
+	for _, t := range tabs {
+		if t.ID != self && strings.EqualFold(t.Title, title) {
+			return fmt.Errorf("%w: title is already used by the tab %q (id %d); tab titles are unique, ignoring case", ErrInvalidInput, t.Title, t.ID)
+		}
+	}
+	return nil
 }
 
 // sheetsFor is the Sheets API client of an account.

@@ -1,6 +1,7 @@
 package google
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,14 +42,16 @@ type fakeSheets struct {
 	bodies  []map[string]any // each write's request body
 	limited int              // 429s still to answer
 	missing bool             // answer every call 404
+	onBatch func()           // runs, under mu, as a batchUpdate arrives
 }
 
 type fakeTab struct {
-	id     int64
-	title  string
-	hidden bool
-	cols   int
-	rows   [][]fakeCell
+	id       int64
+	title    string
+	hidden   bool
+	cols     int
+	gridRows int // 0: 1000, or the rows held
+	rows     [][]fakeCell
 }
 
 type fakeCell struct {
@@ -226,8 +229,13 @@ func (f *fakeSheets) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, valuesPath, isValues := strings.Cut(rest, "/values/")
+	id, batch := strings.CutSuffix(id, ":batchUpdate")
 	if f.missing || id != testSheetID {
 		fail(http.StatusNotFound, "NOT_FOUND")
+		return
+	}
+	if batch && !isValues && r.Method == http.MethodPost {
+		f.serveBatchUpdate(w, r)
 		return
 	}
 	if !isValues {
@@ -292,10 +300,101 @@ func (f *fakeSheets) serveSpreadsheet(w http.ResponseWriter, r *http.Request) {
 	var sheets []map[string]any
 	for i, tb := range f.tabs {
 		sheets = append(sheets, map[string]any{"properties": map[string]any{"sheetId": tb.id, "title": tb.title, "index": i, "sheetType": "GRID", "hidden": tb.hidden,
-			"gridProperties": map[string]any{"rowCount": max(1000, len(tb.rows)), "columnCount": tb.cols}}})
+			"gridProperties": map[string]any{"rowCount": max(cmp.Or(tb.gridRows, 1000), len(tb.rows)), "columnCount": tb.cols}}})
 	}
 	json.NewEncoder(w).Encode(map[string]any{"spreadsheetId": testSheetID, "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/" + testSheetID + "/edit",
 		"properties": map[string]any{"title": f.title}, "sheets": sheets})
+}
+
+// serveBatchUpdate applies addSheet and updateSheetProperties (title only)
+// as Sheets does: a title another tab has, ignoring case, refuses the whole
+// batch with a 400.
+func (f *fakeSheets) serveBatchUpdate(w http.ResponseWriter, r *http.Request) {
+	fail := func(msg string) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"error":{"code":400,"message":%q,"status":"INVALID_ARGUMENT"}}`, msg)
+	}
+	if f.onBatch != nil {
+		f.onBatch()
+	}
+	raw, _ := io.ReadAll(r.Body)
+	var generic map[string]any
+	var body struct {
+		Requests []struct {
+			AddSheet *struct {
+				Properties struct {
+					Title          string `json:"title"`
+					Index          *int   `json:"index"`
+					GridProperties *struct {
+						RowCount    int `json:"rowCount"`
+						ColumnCount int `json:"columnCount"`
+					} `json:"gridProperties"`
+				} `json:"properties"`
+			} `json:"addSheet"`
+			UpdateSheetProperties *struct {
+				Properties struct {
+					SheetID *int64 `json:"sheetId"`
+					Title   string `json:"title"`
+				} `json:"properties"`
+				Fields string `json:"fields"`
+			} `json:"updateSheetProperties"`
+		} `json:"requests"`
+	}
+	if json.Unmarshal(raw, &generic) != nil || json.Unmarshal(raw, &body) != nil || len(body.Requests) != 1 {
+		fail("one request a batch")
+		return
+	}
+	f.bodies = append(f.bodies, generic)
+	used := func(title string, self int64) bool {
+		for _, tb := range f.tabs {
+			if tb.id != self && strings.EqualFold(tb.title, title) {
+				return true
+			}
+		}
+		return false
+	}
+	props := func(tb *fakeTab) map[string]any {
+		i := slices.Index(f.tabs, tb)
+		return map[string]any{"sheetId": tb.id, "title": tb.title, "index": i, "sheetType": "GRID", "hidden": tb.hidden,
+			"gridProperties": map[string]any{"rowCount": cmp.Or(tb.gridRows, 1000), "columnCount": tb.cols}}
+	}
+	switch req := body.Requests[0]; {
+	case req.AddSheet != nil:
+		p := req.AddSheet.Properties
+		if p.Title == "" || used(p.Title, -1) {
+			fail("A sheet with the name \"" + p.Title + "\" already exists.")
+			return
+		}
+		tb := &fakeTab{id: 1000 + int64(len(f.tabs)), title: p.Title, cols: 26, gridRows: 1000}
+		if g := p.GridProperties; g != nil {
+			tb.gridRows, tb.cols = cmp.Or(g.RowCount, 1000), cmp.Or(g.ColumnCount, 26)
+		}
+		at := len(f.tabs)
+		if p.Index != nil {
+			if *p.Index > len(f.tabs) {
+				fail("index past the last sheet")
+				return
+			}
+			at = *p.Index
+		}
+		f.tabs = slices.Insert(f.tabs, at, tb)
+		json.NewEncoder(w).Encode(map[string]any{"spreadsheetId": testSheetID, "replies": []any{map[string]any{"addSheet": map[string]any{"properties": props(tb)}}}})
+	case req.UpdateSheetProperties != nil:
+		u := req.UpdateSheetProperties
+		if u.Fields != "title" || u.Properties.SheetID == nil {
+			fail("fields is title and sheetId is set")
+			return
+		}
+		i := slices.IndexFunc(f.tabs, func(tb *fakeTab) bool { return tb.id == *u.Properties.SheetID })
+		if i < 0 || u.Properties.Title == "" || used(u.Properties.Title, *u.Properties.SheetID) {
+			fail("bad rename")
+			return
+		}
+		f.tabs[i].title = u.Properties.Title
+		json.NewEncoder(w).Encode(map[string]any{"spreadsheetId": testSheetID, "replies": []any{map[string]any{}}})
+	default:
+		fail("unknown request")
+	}
 }
 
 // serveRead answers a range's values as Sheets does: trailing empty rows and
@@ -822,6 +921,203 @@ func TestStartsFormula(t *testing.T) {
 		if got := startsFormula(s); got != want {
 			t.Errorf("startsFormula(%q) = %v, want %v", s, got, want)
 		}
+	}
+}
+
+// batches are the batchUpdate bodies the fake got, as JSON.
+func (f *fakeSheets) batches() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, b := range f.bodies {
+		if _, ok := b["requests"]; ok {
+			j, _ := json.Marshal(b)
+			out = append(out, string(j))
+		}
+	}
+	return out
+}
+
+func tabJSON(t *testing.T, tab SheetTab) string {
+	t.Helper()
+	b, err := json.Marshal(tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestAddSheetTab(t *testing.T) {
+	f, m := newFakeSheets(t)
+	ctx := context.Background()
+	tab, err := m.AddSheetTab(ctx, "smore", testSheetID, SheetTabAdd{Title: "  General Workouts "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tabJSON(t, tab), `{"id":1002,"title":"General Workouts","index":2,"type":"GRID","rows":1000,"columns":26}`; got != want {
+		t.Errorf("added = %s\nwant %s", got, want)
+	}
+	calls := f.called()
+	if len(calls) != 2 || !strings.HasPrefix(calls[0], "GET /v4/spreadsheets/"+testSheetID+"?") || !strings.HasPrefix(calls[1], "POST /v4/spreadsheets/"+testSheetID+":batchUpdate?") {
+		t.Errorf("calls = %v, want one read of the tabs and one batchUpdate", calls)
+	}
+	if f := query(t, calls[0]).Get("fields"); !strings.Contains(f, "sheets.properties(sheetId,title") {
+		t.Errorf("the tabs read asks for %q", f)
+	}
+	if got, want := f.batches(), []string{`{"requests":[{"addSheet":{"properties":{"title":"General Workouts"}}}]}`}; !slices.Equal(got, want) {
+		t.Errorf("batchUpdate bodies = %v\nwant %v", got, want)
+	}
+	if f.tabs[2].title != "General Workouts" {
+		t.Errorf("tabs = %v", f.tabs)
+	}
+}
+
+// Index 0 is sent, an index past the last tab goes last, and the grid's size
+// is Google's unless given. A spreadsheet's URL is its id.
+func TestAddSheetTabIndexAndSize(t *testing.T) {
+	f, m := newFakeSheets(t)
+	ctx := context.Background()
+	link := "https://docs.google.com/spreadsheets/u/1/d/" + testSheetID + "/edit#gid=0"
+	first, err := m.AddSheetTab(ctx, "smore", link, SheetTabAdd{Title: "Summary", Index: new(int64(0)), Rows: 50, Columns: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tabJSON(t, first), `{"id":1002,"title":"Summary","index":0,"type":"GRID","rows":50,"columns":8}`; got != want {
+		t.Errorf("added = %s\nwant %s", got, want)
+	}
+	last, err := m.AddSheetTab(ctx, "smore", testSheetID, SheetTabAdd{Title: "Archive", Index: new(int64(99)), Columns: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last.Index != 3 || last.Rows != 1000 || last.Columns != 4 {
+		t.Errorf("past the end = %+v, want index 3, 1000 by 4", last)
+	}
+	want := []string{
+		`{"requests":[{"addSheet":{"properties":{"gridProperties":{"columnCount":8,"rowCount":50},"index":0,"title":"Summary"}}}]}`,
+		`{"requests":[{"addSheet":{"properties":{"gridProperties":{"columnCount":4},"index":3,"title":"Archive"}}}]}`,
+	}
+	if got := f.batches(); !slices.Equal(got, want) {
+		t.Errorf("batchUpdate bodies = %v\nwant %v", got, want)
+	}
+	var order []string
+	for _, tb := range f.tabs {
+		order = append(order, tb.title)
+	}
+	if want := []string{"Summary", "Pipeline", "Q4 '26 notes", "Archive"}; !slices.Equal(order, want) {
+		t.Errorf("tabs = %v, want %v", order, want)
+	}
+}
+
+func TestRenameSheetTab(t *testing.T) {
+	f, m := newFakeSheets(t)
+	ctx := context.Background()
+	// By title, ignoring case; gid 0 is sent.
+	tab, err := m.RenameSheetTab(ctx, "smore", testSheetID, SheetTabRename{Tab: " pipeline", Title: "Leads"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tabJSON(t, tab), `{"id":0,"title":"Leads","index":0,"type":"GRID","rows":1000,"columns":6}`; got != want {
+		t.Errorf("renamed = %s\nwant %s", got, want)
+	}
+	// By gid, through the spreadsheet's URL.
+	link := "https://docs.google.com/spreadsheets/d/" + testSheetID + "/edit#gid=1873"
+	tab, err = m.RenameSheetTab(ctx, "smore", link, SheetTabRename{TabID: new(int64(1873)), Title: "Q4 notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tabJSON(t, tab), `{"id":1873,"title":"Q4 notes","index":1,"type":"GRID","rows":1000,"columns":26,"hidden":true}`; got != want {
+		t.Errorf("renamed = %s\nwant %s", got, want)
+	}
+	// A tab's own title in another case is no clash.
+	if _, err := m.RenameSheetTab(ctx, "smore", testSheetID, SheetTabRename{Tab: "Leads", Title: "LEADS"}); err != nil {
+		t.Errorf("a change of case: %v", err)
+	}
+	want := []string{
+		`{"requests":[{"updateSheetProperties":{"fields":"title","properties":{"sheetId":0,"title":"Leads"}}}]}`,
+		`{"requests":[{"updateSheetProperties":{"fields":"title","properties":{"sheetId":1873,"title":"Q4 notes"}}}]}`,
+		`{"requests":[{"updateSheetProperties":{"fields":"title","properties":{"sheetId":0,"title":"LEADS"}}}]}`,
+	}
+	if got := f.batches(); !slices.Equal(got, want) {
+		t.Errorf("batchUpdate bodies = %v\nwant %v", got, want)
+	}
+	if f.tabs[0].title != "LEADS" || f.tabs[1].title != "Q4 notes" {
+		t.Errorf("tabs = %q, %q", f.tabs[0].title, f.tabs[1].title)
+	}
+	if n := len(f.called()); n != 6 {
+		t.Errorf("calls = %d, want a read and a write for each rename", n)
+	}
+}
+
+// A bad title, a used title or a tab that isn't there is refused before any
+// write, naming the problem.
+func TestSheetTabsRefuseBeforeWriting(t *testing.T) {
+	f, m := newFakeSheets(t)
+	ctx := context.Background()
+	long := strings.Repeat("é", sheetTitleMax+1)
+	adds := map[string]struct {
+		req  SheetTabAdd
+		says string
+	}{
+		"empty":          {SheetTabAdd{}, "title is empty"},
+		"spaces":         {SheetTabAdd{Title: " \t "}, "title is empty"},
+		"long":           {SheetTabAdd{Title: long}, "over 100 characters"},
+		"newline":        {SheetTabAdd{Title: "a\nb"}, "control character"},
+		"used":           {SheetTabAdd{Title: "Pipeline"}, `already used by the tab "Pipeline"`},
+		"used, any case": {SheetTabAdd{Title: "q4 '26 NOTES"}, `already used by the tab "Q4 '26 notes" (id 1873)`},
+		"negative index": {SheetTabAdd{Title: "x", Index: new(int64(-1))}, "index"},
+		"negative rows":  {SheetTabAdd{Title: "x", Rows: -5}, "rows and columns"},
+		"huge grid":      {SheetTabAdd{Title: "x", Rows: 1_000_000, Columns: 11}, "10000000 cells"},
+	}
+	for name, c := range adds {
+		_, err := m.AddSheetTab(ctx, "smore", testSheetID, c.req)
+		if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("add %s: %v, want ErrInvalidInput saying %q", name, err, c.says)
+		}
+	}
+	if _, err := m.AddSheetTab(ctx, "smore", "https://docs.google.com/document/d/"+testSheetID, SheetTabAdd{Title: "x"}); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("a document's URL: %v", err)
+	}
+	renames := map[string]struct {
+		req  SheetTabRename
+		says string
+	}{
+		"neither":     {SheetTabRename{Title: "x"}, "exactly one of tab"},
+		"spaces tab":  {SheetTabRename{Tab: "  ", Title: "x"}, "exactly one of tab"},
+		"both":        {SheetTabRename{Tab: "Pipeline", TabID: new(int64(0)), Title: "x"}, "exactly one of tab"},
+		"empty title": {SheetTabRename{Tab: "Pipeline", Title: " "}, "title is empty"},
+		"long title":  {SheetTabRename{Tab: "Pipeline", Title: long}, "over 100 characters"},
+		"used title":  {SheetTabRename{Tab: "Pipeline", Title: "Q4 '26 Notes"}, `already used by the tab "Q4 '26 notes"`},
+		"no such tab": {SheetTabRename{Tab: "Workouts", Title: "x"}, `tab matches no tab; the spreadsheet's tabs are "Pipeline" (id 0), "Q4 '26 notes" (id 1873)`},
+		"no such gid": {SheetTabRename{TabID: new(int64(5)), Title: "x"}, `tab_id matches no tab; the spreadsheet's tabs are "Pipeline" (id 0)`},
+	}
+	for name, c := range renames {
+		_, err := m.RenameSheetTab(ctx, "smore", testSheetID, c.req)
+		if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("rename %s: %v, want ErrInvalidInput saying %q", name, err, c.says)
+		}
+	}
+	for _, call := range f.called() {
+		if !strings.HasPrefix(call, "GET ") {
+			t.Errorf("a refused call wrote: %s", call)
+		}
+	}
+	if b := f.batches(); len(b) != 0 {
+		t.Errorf("batchUpdates = %v", b)
+	}
+}
+
+// A tab another writer adds between the read and the write: Google's 400
+// comes back, and the add isn't tried again.
+func TestAddSheetTabRaceComesBack(t *testing.T) {
+	f, m := newFakeSheets(t)
+	f.onBatch = func() { f.tabs = append(f.tabs, &fakeTab{id: 77, title: "Workouts", cols: 26}) }
+	_, err := m.AddSheetTab(context.Background(), "smore", testSheetID, SheetTabAdd{Title: "workouts"})
+	var gerr *googleapi.Error
+	if !errors.As(err, &gerr) || gerr.Code != http.StatusBadRequest {
+		t.Errorf("a race: %v, want Google's 400", err)
+	}
+	if n := len(f.batches()); n != 1 {
+		t.Errorf("batchUpdates = %d, want 1", n)
 	}
 }
 

@@ -15,10 +15,12 @@ import (
 const sheetID = "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
 
 var sheetTools = map[string]string{
-	"google_sheets_read":   "ReadSheetRange",
-	"google_sheets_append": "AppendSheetRows",
-	"google_sheets_update": "UpdateSheetRange",
-	"google_sheets_tabs":   "ListSheetTabs",
+	"google_sheets_read":       "ReadSheetRange",
+	"google_sheets_append":     "AppendSheetRows",
+	"google_sheets_update":     "UpdateSheetRange",
+	"google_sheets_tabs":       "ListSheetTabs",
+	"google_sheets_add_tab":    "AddSheetTab",
+	"google_sheets_rename_tab": "RenameSheetTab",
 }
 
 // Each Sheets tool is registered once, wraps its Manager method, and names an
@@ -148,6 +150,101 @@ func TestSheetsWriteToolsRefuseBadRows(t *testing.T) {
 		var te *mcptool.Error
 		if !errors.Is(err, google.ErrInvalidInput) && !errors.As(err, &te) {
 			t.Errorf("rows %s: %v, want a refusal", rows, err)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Errorf("requests = %d", len(*seen))
+	}
+}
+
+// The tab tools' inputs: a title always, a number index and tab_id, and the
+// tab to rename by title or id.
+func TestSheetsTabToolSchemas(t *testing.T) {
+	for name, fields := range map[string]map[string]string{
+		"google_sheets_add_tab":    {"title": "string", "index": "integer", "rows": "integer", "columns": "integer"},
+		"google_sheets_rename_tab": {"title": "string", "tab": "string", "tab_id": "integer"},
+	} {
+		tool := calendarTool(t, name)
+		props, _ := tool.InputSchema["properties"].(map[string]any)
+		for field, typ := range fields {
+			p, _ := props[field].(map[string]any)
+			if p["type"] != typ {
+				t.Errorf("%s's %s = %v, want type %s", name, field, p, typ)
+			}
+		}
+		required := fmt.Sprint(tool.InputSchema["required"])
+		if !strings.Contains(required, "title") || strings.Contains(required, "tab") || strings.Contains(required, "index") {
+			t.Errorf("%s requires %v", name, required)
+		}
+	}
+}
+
+func TestSheetsAddTabTool(t *testing.T) {
+	m, seen := newCalendarTestManager(t, func(r calendarRequest) string {
+		switch {
+		case r.method == "GET" && r.path == "/v4/spreadsheets/"+sheetID:
+			return `{"spreadsheetId":"` + sheetID + `","sheets":[{"properties":{"sheetId":0,"title":"Leads","index":0}}]}`
+		case r.method == "POST" && r.path == "/v4/spreadsheets/"+sheetID+":batchUpdate":
+			return `{"spreadsheetId":"` + sheetID + `","replies":[{"addSheet":{"properties":{"sheetId":912,"title":"General Workouts","index":0,"sheetType":"GRID","gridProperties":{"rowCount":200,"columnCount":10}}}}]}`
+		}
+		t.Errorf("unexpected %s %s", r.method, r.path)
+		return `{}`
+	})
+	out, err := invoke(t, m, "google_sheets_add_tab", `{"account":"work","spreadsheet_id":"https://docs.google.com/spreadsheets/d/`+sheetID+`/edit","title":"General Workouts","index":0,"rows":200,"columns":10}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	if want := `{"id":912,"title":"General Workouts","index":0,"type":"GRID","rows":200,"columns":10}`; string(b) != want {
+		t.Errorf("google_sheets_add_tab = %s\nwant %s", b, want)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("Google saw %d requests, want a read and a write", len(*seen))
+	}
+	body, _ := json.Marshal((*seen)[1].body)
+	if want := `{"requests":[{"addSheet":{"properties":{"gridProperties":{"columnCount":10,"rowCount":200},"index":0,"title":"General Workouts"}}}]}`; string(body) != want {
+		t.Errorf("batchUpdate = %s\nwant %s", body, want)
+	}
+}
+
+func TestSheetsRenameTabTool(t *testing.T) {
+	m, seen := newCalendarTestManager(t, func(r calendarRequest) string {
+		switch {
+		case r.method == "GET" && r.path == "/v4/spreadsheets/"+sheetID:
+			return `{"spreadsheetId":"` + sheetID + `","sheets":[{"properties":{"sheetId":0,"title":"Leads","index":0,"sheetType":"GRID","gridProperties":{"rowCount":1000,"columnCount":26}}},{"properties":{"sheetId":44,"title":"Sheet2","index":1,"sheetType":"GRID","gridProperties":{"rowCount":1000,"columnCount":26}}}]}`
+		case r.method == "POST" && r.path == "/v4/spreadsheets/"+sheetID+":batchUpdate":
+			return `{"spreadsheetId":"` + sheetID + `","replies":[{}]}`
+		}
+		t.Errorf("unexpected %s %s", r.method, r.path)
+		return `{}`
+	})
+	out, err := invoke(t, m, "google_sheets_rename_tab", `{"account":"work","spreadsheet_id":"`+sheetID+`","tab_id":44,"title":"Workouts"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	if want := `{"id":44,"title":"Workouts","index":1,"type":"GRID","rows":1000,"columns":26}`; string(b) != want {
+		t.Errorf("google_sheets_rename_tab = %s\nwant %s", b, want)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("Google saw %d requests, want a read and a write", len(*seen))
+	}
+	body, _ := json.Marshal((*seen)[1].body)
+	if want := `{"requests":[{"updateSheetProperties":{"fields":"title","properties":{"sheetId":44,"title":"Workouts"}}}]}`; string(body) != want {
+		t.Errorf("batchUpdate = %s\nwant %s", body, want)
+	}
+}
+
+// Both tab and tab_id, or neither, is refused before Google.
+func TestSheetsRenameTabToolNeedsOneTab(t *testing.T) {
+	m, seen := newCalendarTestManager(t, func(r calendarRequest) string {
+		t.Errorf("Google was called: %s %s", r.method, r.path)
+		return `{}`
+	})
+	for _, in := range []string{`{"title":"x"}`, `{"tab":"Leads","tab_id":0,"title":"x"}`} {
+		_, err := invoke(t, m, "google_sheets_rename_tab", `{"account":"work","spreadsheet_id":"`+sheetID+`",`+in[1:])
+		if !errors.Is(err, google.ErrInvalidInput) || !strings.Contains(err.Error(), "exactly one of tab") {
+			t.Errorf("%s: %v, want a refusal", in, err)
 		}
 	}
 	if len(*seen) != 0 {
