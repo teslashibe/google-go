@@ -17,7 +17,7 @@ google-go gets `google_sheets_add_tab` and `google_sheets_rename_tab`, backed by
 | Harness | `claude` | No other harness is needed |
 | Profile | `brendan@evaeverywhere.ai` | Re-checked at launch, 2026-12-08 00:40 UTC: brendan@evaeverywhere.ai 1 job, week 10%; brendan-smore 2 jobs, week 72%; agent-1@trifetch.ai 2 jobs, week 85%; trifetch login ended; both cate seats rate limited at 00:13 UTC. The draft's pick, agent-1@trifetch.ai, picked up a second job |
 | Fallback | `brendan-smore` | Next in the same order: 2 jobs, lower weekly use than agent-1@trifetch.ai |
-| Model | Opus 5.5 | Bounded change in one repo |
+| Model | `claude-opus-5-5` | Bounded change in one repo |
 | Effort | medium | One repo, one PR, clear acceptance |
 | Ultracode | off | Same reason |
 | Allowed tools | `Read,Glob,Grep,Edit,Write,Bash,Agent,Task,Skill,TaskOutput` | `allowed_tools` from the org config |
@@ -53,7 +53,7 @@ An agent can call `google_sheets_add_tab` to make a tab in an existing spreadshe
 
 ## Decomposed tickets
 
-### Epic: Add and rename Google Sheets tabs (google-go#46)
+### Epic: Add and rename Google Sheets tabs (teslashibe/google-go#46)
 
 One issue, one PR
 
