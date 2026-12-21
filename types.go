@@ -168,6 +168,28 @@ type DriveUpdateRequest struct {
 	Content  string `json:"content,omitempty"`
 }
 
+// DriveShareRequest grants a Drive permission on a file, folder, or shared drive.
+type DriveShareRequest struct {
+	Type                  string `json:"type,omitempty"`
+	Role                  string `json:"role,omitempty"`
+	EmailAddress          string `json:"email_address,omitempty"`
+	Domain                string `json:"domain,omitempty"`
+	AllowFileDiscovery    bool   `json:"allow_file_discovery,omitempty"`
+	SendNotificationEmail *bool  `json:"send_notification_email,omitempty"`
+	EmailMessage          string `json:"email_message,omitempty"`
+}
+
+// DrivePermission is a compact Drive permission granted on a file or folder.
+type DrivePermission struct {
+	ID           string `json:"id"`
+	FileID       string `json:"file_id"`
+	Type         string `json:"type"`
+	Role         string `json:"role"`
+	EmailAddress string `json:"email_address,omitempty"`
+	Domain       string `json:"domain,omitempty"`
+	DisplayName  string `json:"display_name,omitempty"`
+}
+
 // DriveComment is a compact comment on a Drive file, including Google Docs.
 type DriveComment struct {
 	ID           string `json:"id"`
@@ -245,5 +267,20 @@ func toDriveFileSummary(file *driveapi.File) DriveFileSummary {
 		WebViewLink:  file.WebViewLink,
 		Size:         file.Size,
 		Parents:      append([]string(nil), file.Parents...),
+	}
+}
+
+func toDrivePermission(fileID string, perm *driveapi.Permission) DrivePermission {
+	if perm == nil {
+		return DrivePermission{FileID: fileID}
+	}
+	return DrivePermission{
+		ID:           perm.Id,
+		FileID:       fileID,
+		Type:         perm.Type,
+		Role:         perm.Role,
+		EmailAddress: perm.EmailAddress,
+		Domain:       perm.Domain,
+		DisplayName:  perm.DisplayName,
 	}
 }

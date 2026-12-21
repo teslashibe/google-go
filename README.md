@@ -9,7 +9,7 @@ Manage N Google accounts (personal, work, side-project, …) from a single `*Man
 - **Multi-account** — single Manager, unlimited accounts via aliases
 - **Gmail API v1** — search, read, send, reply, forward, draft, labels, archive, trash
 - **Calendar API v3** — list events, create, update, delete, free/busy, RSVP
-- **Drive API v3** — list/search files, read/export, create, update, delete
+- **Drive API v3** — list/search files, read/export, create, update, delete, share (permissions)
 - **Drive comments** — add and list document-level comments on Drive files and Google Docs
 - **Docs API v1** — structured, revision-safe text replacement without wholesale document conversion
 - **Sheets API v4** — list, add and rename a spreadsheet's tabs, read a range, append rows after a table, write a range
@@ -75,7 +75,7 @@ All tools are prefixed by service:
 
 - `google_gmail_*` — email operations (search, send, labels, etc.)
 - `google_calendar_*` — calendar operations (events, free/busy, RSVP, etc.)
-- `google_drive_*` — drive file operations (list/read/create/update/delete)
+- `google_drive_*` — drive file operations (list/read/create/update/delete/share)
 - `google_docs_*` — structured Docs edits and comment-based change proposals
 - `google_sheets_*` — Google Sheets tabs (list, add, rename), reads and writes
 - `google_contacts_*` and `google_other_contacts_list` — Google Contacts

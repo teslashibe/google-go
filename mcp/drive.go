@@ -43,6 +43,18 @@ type driveDeleteInput struct {
 	FileID  string `json:"file_id" jsonschema:"description=Drive file ID to delete,required"`
 }
 
+type driveShareInput struct {
+	Account               string `json:"account" jsonschema:"description=account alias or email,required"`
+	FileID                string `json:"file_id" jsonschema:"description=Drive file or folder ID to share,required"`
+	Role                  string `json:"role,omitempty" jsonschema:"description=access role to grant (reader or commenter or writer or fileOrganizer or organizer),enum=reader,enum=commenter,enum=writer,enum=fileOrganizer,enum=organizer,default=reader"`
+	Type                  string `json:"type,omitempty" jsonschema:"description=grantee type (user or group or domain or anyone; inferred when omitted),enum=user,enum=group,enum=domain,enum=anyone"`
+	EmailAddress          string `json:"email_address,omitempty" jsonschema:"description=recipient user or group email address"`
+	Domain                string `json:"domain,omitempty" jsonschema:"description=Google Workspace domain for domain-wide shares"`
+	AllowFileDiscovery    bool   `json:"allow_file_discovery,omitempty" jsonschema:"description=whether domain or anyone permissions allow search discovery"`
+	SendNotificationEmail *bool  `json:"send_notification_email,omitempty" jsonschema:"description=whether to send a notification email for user or group shares"`
+	EmailMessage          string `json:"email_message,omitempty" jsonschema:"description=optional message included in the notification email"`
+}
+
 type driveCommentCreateInput struct {
 	Account string `json:"account" jsonschema:"description=account alias or email,required"`
 	FileID  string `json:"file_id" jsonschema:"description=Drive file ID including a Google Doc ID,required"`
@@ -99,6 +111,18 @@ func driveDelete(ctx context.Context, m *google.Manager, in driveDeleteInput) (a
 	return map[string]any{"ok": true, "file_id": in.FileID}, nil
 }
 
+func driveShare(ctx context.Context, m *google.Manager, in driveShareInput) (any, error) {
+	return m.ShareDriveFile(ctx, in.Account, in.FileID, google.DriveShareRequest{
+		Type:                  in.Type,
+		Role:                  in.Role,
+		EmailAddress:          in.EmailAddress,
+		Domain:                in.Domain,
+		AllowFileDiscovery:    in.AllowFileDiscovery,
+		SendNotificationEmail: in.SendNotificationEmail,
+		EmailMessage:          in.EmailMessage,
+	})
+}
+
 func driveCommentCreate(ctx context.Context, m *google.Manager, in driveCommentCreateInput) (any, error) {
 	return m.CreateDriveComment(ctx, in.Account, in.FileID, in.Content)
 }
@@ -145,6 +169,12 @@ var driveTools = []mcptool.Tool{
 		"Delete a Drive file by ID",
 		"DeleteDriveFile",
 		driveDelete,
+	),
+	mcptool.Define[*google.Manager, driveShareInput](
+		"google_drive_share",
+		"Share a Drive file or folder with a user, group, domain, or anyone with the link",
+		"ShareDriveFile",
+		driveShare,
 	),
 	mcptool.Define[*google.Manager, driveCommentCreateInput](
 		"google_drive_comment_create",

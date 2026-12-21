@@ -396,3 +396,24 @@ func onlyRequest(t *testing.T, seen []calendarRequest) calendarRequest {
 	}
 	return seen[0]
 }
+
+func TestDriveShareTool(t *testing.T) {
+	m, seen := newCalendarTestManager(t, func(r calendarRequest) string {
+		if r.method != http.MethodPost || r.path != "/files/doc-42/permissions" {
+			t.Errorf("unexpected %s %s", r.method, r.path)
+		}
+		return `{"id":"anyoneWithLink","type":"anyone","role":"reader"}`
+	})
+	out, err := invoke(t, m, "google_drive_share", `{"account":"work","file_id":"doc-42","type":"anyone","role":"reader"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	if want := `{"id":"anyoneWithLink","file_id":"doc-42","type":"anyone","role":"reader"}`; string(b) != want {
+		t.Fatalf("google_drive_share = %s, want %s", b, want)
+	}
+	req := onlyRequest(t, *seen)
+	if req.body["type"] != "anyone" || req.body["role"] != "reader" {
+		t.Fatalf("body = %#v", req.body)
+	}
+}
