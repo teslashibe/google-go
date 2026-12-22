@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -54,6 +55,28 @@ func TestToolsHaveGooglePrefix(t *testing.T) {
 		if !strings.HasPrefix(tool.Name, "google_") {
 			t.Errorf("tool %q lacks google_ prefix", tool.Name)
 		}
+	}
+}
+
+func TestToolReference(t *testing.T) {
+	data, err := os.ReadFile("../docs/tools.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	documented := make(map[string]int)
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if name, _, ok := strings.Cut(strings.TrimPrefix(line, "| `"), "` |"); ok && strings.HasPrefix(name, "google_") {
+			documented[name]++
+		}
+	}
+	for _, tool := range (googlemcp.Provider{}).Tools() {
+		if documented[tool.Name] != 1 {
+			t.Errorf("expected one reference row for %s, got %d", tool.Name, documented[tool.Name])
+		}
+		delete(documented, tool.Name)
+	}
+	if len(documented) > 0 {
+		t.Errorf("unregistered tools in reference: %v", documented)
 	}
 }
 
