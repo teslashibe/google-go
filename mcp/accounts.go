@@ -8,17 +8,18 @@ import (
 )
 
 type authenticateInput struct {
-	Account string `json:"account" jsonschema:"description=account alias to configure (e.g. work),required"`
-	Email   string `json:"email" jsonschema:"description=google account email for this alias,required"`
+	Account  string   `json:"account" jsonschema:"description=account alias to configure (e.g. work),required"`
+	Email    string   `json:"email" jsonschema:"description=google account email for this alias,required"`
+	Services []string `json:"services,omitempty" jsonschema:"description=extra consent groups: tasks chat meet directory activity gmail_settings calendar_management"`
 }
 
 type listAccountsInput struct {
-	IncludeUnauthenticated bool `json:"include_unauthenticated,omitempty" jsonschema:"description=include aliases that exist but are not currently authenticated,default=true"`
+	IncludeUnauthenticated *bool `json:"include_unauthenticated,omitempty" jsonschema:"description=include aliases that exist but are not currently authenticated,default=true"`
 }
 
 func listAccounts(_ context.Context, m *google.Manager, in listAccountsInput) (any, error) {
 	all := m.ListAccounts()
-	if in.IncludeUnauthenticated {
+	if in.IncludeUnauthenticated == nil || *in.IncludeUnauthenticated {
 		return all, nil
 	}
 	out := make([]google.AccountInfo, 0, len(all))
@@ -31,6 +32,9 @@ func listAccounts(_ context.Context, m *google.Manager, in listAccountsInput) (a
 }
 
 func authenticate(ctx context.Context, m *google.Manager, in authenticateInput) (any, error) {
+	if len(in.Services) > 0 {
+		return m.AuthenticateWithServices(ctx, in.Account, in.Email, in.Services)
+	}
 	return m.Authenticate(ctx, in.Account, in.Email)
 }
 

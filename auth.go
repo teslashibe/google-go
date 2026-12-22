@@ -120,7 +120,7 @@ func runOAuthBrowserFlow(ctx context.Context, baseCfg *oauth2.Config) (*oauth2.T
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<html><body><h3>Google account connected.</h3>You can close this tab.</body></html>"))
+		_, _ = w.Write([]byte("<html><body><h3>Google authorization received</h3>You can close this tab. Check your client for the sign-in result.</body></html>"))
 		select {
 		case codeCh <- code:
 		default:

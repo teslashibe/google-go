@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -38,6 +39,8 @@ const maxDriveReadBytes = 512 * 1024
 
 // Client wraps one authenticated Google account.
 type Client struct {
+	httpClient  *http.Client
+	endpoint    string
 	alias       string
 	email       string
 	gmail       *gmailapi.Service
@@ -158,7 +161,13 @@ func newClientFromSource(ctx context.Context, alias, email string, ts oauth2.Tok
 	if err != nil {
 		return nil, fmt.Errorf("new drive service: %w", err)
 	}
+	var endpoint string
+	if !strings.HasPrefix(gmailSvc.BasePath, "https://gmail.") {
+		endpoint = strings.TrimRight(gmailSvc.BasePath, "/")
+	}
 	return &Client{
+		httpClient:  httpClient,
+		endpoint:    endpoint,
 		alias:       alias,
 		email:       email,
 		gmail:       gmailSvc,
@@ -297,17 +306,28 @@ func (m *Manager) Resolve(account string) (*Client, error) {
 
 // Authenticate starts OAuth for alias/email, stores token, and activates account.
 func (m *Manager) Authenticate(ctx context.Context, alias, email string) (AccountInfo, error) {
+	return m.AuthenticateWithServices(ctx, alias, email, nil)
+}
+
+// AuthenticateWithServices requests optional scopes for this sign-in only.
+func (m *Manager) AuthenticateWithServices(ctx context.Context, alias, email string, services []string) (AccountInfo, error) {
 	alias = normalizeAlias(alias)
 	email = strings.TrimSpace(email)
-	if alias == "" || email == "" {
+	if alias == "" || alias == "." || alias == ".." || strings.ContainsAny(alias, `/\`) || email == "" || m.store == nil {
 		return AccountInfo{}, ErrInvalidInput
+	}
+	scopes, err := serviceScopes(services)
+	if err != nil {
+		return AccountInfo{}, err
 	}
 
 	oauthCfg, err := m.ensureOAuthConfig()
 	if err != nil {
 		return AccountInfo{}, err
 	}
-	tok, err := runOAuthBrowserFlow(ctx, oauthCfg)
+	cfg := *oauthCfg
+	cfg.Scopes = scopes
+	tok, err := runOAuthBrowserFlow(ctx, &cfg)
 	if err != nil {
 		return AccountInfo{}, err
 	}
@@ -320,7 +340,7 @@ func (m *Manager) Authenticate(ctx context.Context, alias, email string) (Accoun
 	if err := saveToken(tokenPath, tok); err != nil {
 		return AccountInfo{}, err
 	}
-	client, err := newClient(ctx, oauthCfg, alias, email, tokenPath, tok)
+	client, err := newClient(context.WithoutCancel(ctx), &cfg, alias, email, tokenPath, tok)
 	if err != nil {
 		return AccountInfo{}, err
 	}
@@ -1283,6 +1303,85 @@ func (m *Manager) DeleteDriveFile(ctx context.Context, account, fileID string) e
 		return err
 	}
 	return client.drive.Files.Delete(fileID).SupportsAllDrives(true).Context(ctx).Do()
+}
+
+// ShareDriveFile grants a permission on one Drive file, folder, or shared drive.
+func (m *Manager) ShareDriveFile(ctx context.Context, account, fileID string, req DriveShareRequest) (DrivePermission, error) {
+	fileID = strings.TrimSpace(fileID)
+	if fileID == "" {
+		return DrivePermission{}, ErrInvalidInput
+	}
+	email := strings.TrimSpace(req.EmailAddress)
+	domain := strings.TrimSpace(req.Domain)
+	permType := strings.ToLower(strings.TrimSpace(req.Type))
+	if permType == "" {
+		switch {
+		case email != "":
+			permType = "user"
+		case domain != "":
+			permType = "domain"
+		default:
+			return DrivePermission{}, fmt.Errorf("%w: specify a recipient, a domain, or type \"anyone\" for link sharing", ErrInvalidInput)
+		}
+	}
+	switch permType {
+	case "user", "group":
+		if email == "" || domain != "" {
+			return DrivePermission{}, fmt.Errorf("%w: type %q requires email_address and no domain", ErrInvalidInput, permType)
+		}
+	case "domain":
+		if domain == "" || email != "" {
+			return DrivePermission{}, fmt.Errorf("%w: type \"domain\" requires domain and no email_address", ErrInvalidInput)
+		}
+	case "anyone":
+		if email != "" || domain != "" {
+			return DrivePermission{}, fmt.Errorf("%w: type \"anyone\" takes neither email_address nor domain", ErrInvalidInput)
+		}
+	default:
+		return DrivePermission{}, fmt.Errorf("%w: type must be user, group, domain, or anyone", ErrInvalidInput)
+	}
+
+	role := strings.TrimSpace(req.Role)
+	if role == "" {
+		role = "reader"
+	}
+	switch role {
+	case "reader", "commenter", "writer", "fileOrganizer", "organizer":
+	default:
+		return DrivePermission{}, fmt.Errorf("%w: role must be reader, commenter, writer, fileOrganizer, or organizer", ErrInvalidInput)
+	}
+
+	client, err := m.Resolve(account)
+	if err != nil {
+		return DrivePermission{}, err
+	}
+
+	perm := &driveapi.Permission{
+		Type:         permType,
+		Role:         role,
+		EmailAddress: email,
+		Domain:       domain,
+	}
+	if permType == "domain" || permType == "anyone" {
+		perm.AllowFileDiscovery = req.AllowFileDiscovery
+		perm.ForceSendFields = []string{"AllowFileDiscovery"}
+	}
+	call := client.drive.Permissions.Create(fileID, perm).
+		SupportsAllDrives(true).
+		Fields("id,type,role,emailAddress,domain,displayName")
+	if permType == "user" || permType == "group" {
+		if req.SendNotificationEmail != nil {
+			call = call.SendNotificationEmail(*req.SendNotificationEmail)
+		}
+		if msg := strings.TrimSpace(req.EmailMessage); msg != "" {
+			call = call.EmailMessage(msg)
+		}
+	}
+	created, err := call.Context(ctx).Do()
+	if err != nil {
+		return DrivePermission{}, err
+	}
+	return toDrivePermission(fileID, created), nil
 }
 
 // UnifiedDriveSearch searches Drive across all authenticated accounts.

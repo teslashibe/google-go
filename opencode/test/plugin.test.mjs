@@ -76,13 +76,17 @@ test("shared mode sends the private service token only to loopback", async (t) =
 test("reads preserve local policy; writes, authentication and new tools ask", async () => {
   const { effect } = await load()
   for (const name of ["gmail_list_accounts", "calendar_events", "drive_read", "docs_get_metadata",
-    "docs_list_threads", "sheets_tabs", "contacts_search", "other_contacts_list"]) {
+    "docs_list_threads", "sheets_tabs", "contacts_search", "other_contacts_list", "accounts_health",
+    "drive_permissions_list", "gmail_attachment_download", "slides_read", "tasks_list", "meet_transcript_entries",
+    "chat_thread_get", "forms_get", "directory_search"]) {
     assert.equal(effect(`google-go_google_${name}`), "allow")
     assert.equal(effect(`google-go_google_${name}`, "ask"), "ask")
   }
   for (const name of ["gmail_send", "gmail_draft", "gmail_authenticate", "calendar_rsvp", "drive_delete",
     "drive_comment_create", "docs_replace_text", "docs_comment_create", "docs_suggest_text",
-    "sheets_add_tab", "contacts_upsert", "future_tool"]) {
+    "sheets_add_tab", "contacts_upsert", "drive_share", "drive_restore", "gmail_draft_send",
+    "gmail_reply_all", "gmail_alias_create", "docs_accept_suggestion", "chat_reply", "tasks_complete",
+    "sheets_batch_update", "slides_batch_update", "forms_publish", "meet_space_create", "future_tool"]) {
     assert.equal(effect(`google-go_google_${name}`), "ask")
     assert.equal(effect(`google-go_google_${name}`, "deny"), "deny")
   }

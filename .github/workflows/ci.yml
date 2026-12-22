@@ -53,6 +53,12 @@ jobs:
       - name: Build
         run: go build ./...
 
+      - name: Check tool reference and Go formatting
+        run: |
+          go generate .
+          git diff --exit-code -- docs/tools.md
+          test -z "$(gofmt -l .)"
+
       - name: Vet
         run: go vet ./...
 

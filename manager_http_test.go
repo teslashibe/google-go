@@ -333,6 +333,61 @@ func TestDriveReadAPIsAndResponseBounds(t *testing.T) {
 	}
 }
 
+func TestShareDriveFile(t *testing.T) {
+	var seenQuery url.Values
+	var seenBody map[string]any
+	m := newHTTPTestManager(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/files/doc-1/permissions" {
+			t.Errorf("unexpected Drive permission request: %s %s", r.Method, r.URL.RequestURI())
+			http.NotFound(w, r)
+			return
+		}
+		seenQuery = r.URL.Query()
+		if err := json.NewDecoder(r.Body).Decode(&seenBody); err != nil {
+			t.Errorf("decode permission body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		writeJSON(t, w, `{"id":"perm-1","type":"user","role":"writer","emailAddress":"teammate@example.com","displayName":"Teammate"}`)
+	})
+
+	notify := true
+	perm, err := m.ShareDriveFile(context.Background(), "work", "doc-1", DriveShareRequest{
+		Role:                  "writer",
+		EmailAddress:          "teammate@example.com",
+		SendNotificationEmail: &notify,
+		EmailMessage:          "Please review",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm.ID != "perm-1" || perm.FileID != "doc-1" || perm.Type != "user" || perm.Role != "writer" ||
+		perm.EmailAddress != "teammate@example.com" || perm.DisplayName != "Teammate" {
+		t.Fatalf("ShareDriveFile() = %#v", perm)
+	}
+	assertQuery(t, seenQuery, "supportsAllDrives", "true")
+	assertQuery(t, seenQuery, "sendNotificationEmail", "true")
+	assertQuery(t, seenQuery, "emailMessage", "Please review")
+	if seenBody["type"] != "user" || seenBody["role"] != "writer" || seenBody["emailAddress"] != "teammate@example.com" {
+		t.Fatalf("permission body = %#v", seenBody)
+	}
+
+	for name, req := range map[string]DriveShareRequest{
+		"bad role":          {Role: "owner", EmailAddress: "a@example.com"},
+		"bad type":          {Type: "team", EmailAddress: "a@example.com"},
+		"user no email":     {Type: "user"},
+		"user with domain":  {Type: "user", EmailAddress: "a@example.com", Domain: "example.com"},
+		"domain no domain":  {Type: "domain"},
+		"anyone with email": {Type: "anyone", EmailAddress: "a@example.com"},
+	} {
+		if _, err := m.ShareDriveFile(context.Background(), "work", "doc-1", req); err == nil {
+			t.Errorf("%s: ShareDriveFile(%#v) succeeded, want error", name, req)
+		}
+	}
+	if _, err := m.ShareDriveFile(context.Background(), "work", " ", DriveShareRequest{}); err != ErrInvalidInput {
+		t.Errorf("blank fileID error = %v, want ErrInvalidInput", err)
+	}
+}
+
 func newHTTPTestManager(t *testing.T, handler http.HandlerFunc) *Manager {
 	t.Helper()
 	server := httptest.NewServer(handler)

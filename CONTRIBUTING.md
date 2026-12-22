@@ -12,11 +12,18 @@ Contributions are welcome through GitHub issues and pull requests.
 5. Run:
 
    ```sh
+   go generate .
    go mod tidy
    go build ./...
    go vet ./...
    go test -race ./...
    ```
+
+   `go generate .` updates the tables in `docs/tools.md` for operations in
+   `WorkspaceOperations`. For new operations, also add a test input in
+   `mcp/workspace_contract_test.go` and check the OpenCode permissions.
+   The contract test uses the Discovery files in the downloaded Google Go
+   module and intercepts requests locally.
 
 6. For the OpenCode plugin, use Node.js 24 and run these commands in `opencode/`:
 
