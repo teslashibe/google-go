@@ -93,8 +93,3 @@ var contactsTools = []mcptool.Tool{
 		gmailHeaders,
 	),
 }
-
-func init() {
-	// Provider.Tools lists the unified tools last; these follow them.
-	unifiedTools = append(unifiedTools, contactsTools...)
-}

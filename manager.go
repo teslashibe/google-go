@@ -9,6 +9,7 @@ import (
 	"net/mail"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,14 +25,14 @@ import (
 	"google.golang.org/api/option"
 )
 
-var defaultGoogleScopes = []string{
+var defaultGoogleScopes = slices.Concat([]string{
 	gmailapi.GmailModifyScope,
 	gmailapi.GmailSendScope,
 	calendarapi.CalendarEventsScope,
 	calendarapi.CalendarReadonlyScope,
 	docsapi.DocumentsScope,
 	driveapi.DriveScope,
-}
+}, ContactsScopes(), SheetsScopes())
 
 const maxDriveReadBytes = 512 * 1024
 
@@ -168,8 +169,7 @@ func newClientFromSource(ctx context.Context, alias, email string, ts oauth2.Tok
 	}, nil
 }
 
-// newClientStateless is like newClient but does not persist token refreshes
-// to disk. Token persistence is handled by the credentials.Service layer.
+// newClientStateless leaves token persistence to the host application.
 func newClientStateless(ctx context.Context, oauthCfg *oauth2.Config, alias, email string, token *oauth2.Token) (*Client, error) {
 	if oauthCfg == nil {
 		return nil, ErrOAuthKeysNotFound
@@ -177,33 +177,7 @@ func newClientStateless(ctx context.Context, oauthCfg *oauth2.Config, alias, ema
 	if token == nil {
 		return nil, ErrAccountNotAuthenticated
 	}
-	ts := oauthCfg.TokenSource(ctx, token)
-	httpClient := oauth2.NewClient(ctx, ts)
-	gmailSvc, err := gmailapi.NewService(ctx, option.WithHTTPClient(httpClient))
-	if err != nil {
-		return nil, fmt.Errorf("new gmail service: %w", err)
-	}
-	calSvc, err := calendarapi.NewService(ctx, option.WithHTTPClient(httpClient))
-	if err != nil {
-		return nil, fmt.Errorf("new calendar service: %w", err)
-	}
-	docsSvc, err := docsapi.NewService(ctx, option.WithHTTPClient(httpClient))
-	if err != nil {
-		return nil, fmt.Errorf("new docs service: %w", err)
-	}
-	driveSvc, err := driveapi.NewService(ctx, option.WithHTTPClient(httpClient))
-	if err != nil {
-		return nil, fmt.Errorf("new drive service: %w", err)
-	}
-	return &Client{
-		alias:       alias,
-		email:       email,
-		gmail:       gmailSvc,
-		calendar:    calSvc,
-		docs:        docsSvc,
-		drive:       driveSvc,
-		tokenSource: ts,
-	}, nil
+	return newClientFromSource(ctx, alias, email, oauthCfg.TokenSource(ctx, token), nil)
 }
 
 // LoadOAuth2Config is the exported version of loadOAuth2Config for use by
@@ -288,7 +262,8 @@ func (m *Manager) bootstrap(ctx context.Context) error {
 	return nil
 }
 
-// ListAccounts returns every configured alias and auth status.
+// ListAccounts reports which aliases have a local client. It does not contact
+// Google to check whether a stored grant is still valid.
 func (m *Manager) ListAccounts() []AccountInfo {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -1520,32 +1495,7 @@ func newClient(
 		tokenPath:   tokenPath,
 		last:        cloneToken(token),
 	}
-	httpClient := oauth2.NewClient(ctx, persisting)
-	gmailSvc, err := gmailapi.NewService(ctx, option.WithHTTPClient(httpClient))
-	if err != nil {
-		return nil, fmt.Errorf("new gmail service: %w", err)
-	}
-	calSvc, err := calendarapi.NewService(ctx, option.WithHTTPClient(httpClient))
-	if err != nil {
-		return nil, fmt.Errorf("new calendar service: %w", err)
-	}
-	docsSvc, err := docsapi.NewService(ctx, option.WithHTTPClient(httpClient))
-	if err != nil {
-		return nil, fmt.Errorf("new docs service: %w", err)
-	}
-	driveSvc, err := driveapi.NewService(ctx, option.WithHTTPClient(httpClient))
-	if err != nil {
-		return nil, fmt.Errorf("new drive service: %w", err)
-	}
-	return &Client{
-		alias:       alias,
-		email:       email,
-		gmail:       gmailSvc,
-		calendar:    calSvc,
-		docs:        docsSvc,
-		drive:       driveSvc,
-		tokenSource: persisting,
-	}, nil
+	return newClientFromSource(ctx, alias, email, persisting, nil)
 }
 
 type persistingTokenSource struct {

@@ -34,11 +34,6 @@ import (
 // default consent asks for. An account consented before Contacts support
 // needs to consent again to grant them.
 
-func init() {
-	// The default consent covers every API this package has tools for.
-	defaultGoogleScopes = append(defaultGoogleScopes, peopleapi.ContactsScope, peopleapi.ContactsOtherReadonlyScope)
-}
-
 // ContactsScopes are the OAuth scopes the Contacts calls need: contacts, to
 // read and write the account's contacts and labels, and
 // contacts.other.readonly, to list its other contacts.

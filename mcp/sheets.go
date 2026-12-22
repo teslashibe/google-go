@@ -114,8 +114,3 @@ var sheetsTools = []mcptool.Tool{
 		sheetsUpdate,
 	),
 }
-
-func init() {
-	// Provider.Tools lists the unified tools last; these follow them.
-	unifiedTools = append(unifiedTools, sheetsTools...)
-}

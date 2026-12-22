@@ -37,7 +37,7 @@ func authenticate(ctx context.Context, m *google.Manager, in authenticateInput) 
 var accountTools = []mcptool.Tool{
 	mcptool.Define[*google.Manager, listAccountsInput](
 		"google_gmail_list_accounts",
-		"List configured Google account aliases and auth status",
+		"List Google account aliases and local credential status without checking grants with Google",
 		"ListAccounts",
 		listAccounts,
 	),

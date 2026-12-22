@@ -35,11 +35,6 @@ import (
 // A range that is a tab's bare name and also reads as a cell (Q4, FY2026) is
 // sent quoted, so Sheets takes the tab rather than that cell of the first tab.
 
-func init() {
-	// The default consent covers every API this package has tools for.
-	defaultGoogleScopes = append(defaultGoogleScopes, sheetsapi.SpreadsheetsScope)
-}
-
 // SheetsScopes are the OAuth scopes the Sheets calls need: spreadsheets, to
 // read and write the account's spreadsheets.
 func SheetsScopes() []string {
