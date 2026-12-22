@@ -35,7 +35,7 @@ test("stdio uses the Go adapter with a fixed working directory", async () => {
   assert.equal(server.type, "local")
   assert.deepEqual(server.command, [join(server.cwd, "go", "bin", "google-go-codex-mcp")])
   assert.equal(server.protocol, "legacy")
-  assert.equal(server.pool, true)
+  assert.ok(server.timeout.execution > 180_000)
 })
 
 test("an explicit server, including a disabled one, wins", async () => {
@@ -56,6 +56,8 @@ test("shared mode sends the private service token only to loopback", async (t) =
   const path = join(dir, "http-token")
   const options = { transport: "shared", url: "https://example.invalid" }
   await mkdir(dir, { recursive: true })
+  const disabled = { type: "remote", url: "https://example.invalid", disabled: true }
+  assert.equal((await load(options, disabled)).server, disabled)
   await assert.rejects(load(options), /http-token/)
   await writeFile(path, "test-only\n", { mode: 0o600 })
   const { server } = await load(options)

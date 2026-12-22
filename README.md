@@ -57,8 +57,8 @@ Add the absolute path to `opencode/` to the `plugins` array in
 }
 ```
 
-Restart OpenCode V2. Run `opencode plugin list` and `opencode mcp list`
-to verify that `google-go` is connected. Then try:
+OpenCode V2 reloads the configuration when you save it. Run `opencode plugin list`
+and `opencode mcp list` to verify that `google-go` is connected. Then try:
 
 > Authenticate my Google account me@example.com as work, then list its Gmail labels
 
