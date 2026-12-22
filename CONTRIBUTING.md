@@ -18,7 +18,20 @@ Contributions are welcome through GitHub issues and pull requests.
    go test -race ./...
    ```
 
-6. Open a pull request describing the behavior changed and the checks run.
+6. For the OpenCode plugin, use Node.js 24 and run these commands in `opencode/`:
+
+   ```sh
+   npm ci --ignore-scripts
+   npm run typecheck
+   npm test
+   ```
+
+   The plugin uses `@opencode/plugin` for types only. Its npm overrides pin
+   patched versions of development dependencies. Check them again when
+   updating the SDK. New tools require confirmation by default. Add a tool
+   to the read list only after checking that it cannot change account data.
+
+7. Open a pull request describing the behavior changed and the checks run.
 
 Never commit OAuth client secrets, access tokens, refresh tokens, user data, or
 generated credential files. By contributing, you agree that your contribution

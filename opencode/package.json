@@ -1,0 +1,28 @@
+{
+  "name": "opencode-google-go",
+  "version": "0.1.0",
+  "description": "Google Workspace tools for OpenCode V2 using google-go",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/teslashibe/google-go.git",
+    "directory": "opencode"
+  },
+  "type": "module",
+  "exports": { ".": "./index.ts" },
+  "files": ["index.ts"],
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --target es2022 --module nodenext index.ts"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.6.6",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "overrides": {
+    "glob": "15.0.9",
+    "minimatch": "11.0.21",
+    "tar": "8.1.12"
+  }
+}

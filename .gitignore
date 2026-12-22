@@ -25,6 +25,12 @@ Thumbs.db
 oauth-keys.json
 token.json
 credentials.json
+client_secret*.json
+http-token
+.google-mcp/
+.env
+.env.local
+/google-go-codex-mcp
 
 # Local Git worktrees
 /.worktrees/

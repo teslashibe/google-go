@@ -9,6 +9,23 @@ permissions:
   contents: read
 
 jobs:
+  opencode:
+    name: OpenCode plugin
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: opencode
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: opencode/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+
   test:
     name: Go ${{ matrix.go }}
     runs-on: ubuntu-latest
@@ -18,7 +35,7 @@ jobs:
         go:
           - "1.26.12"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v6
         with:
