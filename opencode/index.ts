@@ -17,6 +17,23 @@ const reads = new Set([
   "google_drive_unified_search", "google_docs_get_metadata", "google_docs_list_threads",
   "google_contacts_search", "google_contacts_get", "google_other_contacts_list",
   "google_sheets_tabs", "google_sheets_read",
+  "google_accounts_health", "google_calendar_get", "google_calendar_instances",
+  "google_chat_message_get", "google_chat_messages_list", "google_chat_reactions_list",
+  "google_chat_space_get", "google_chat_spaces_list", "google_chat_thread_get",
+  "google_contacts_details", "google_contacts_group_get", "google_contacts_groups_list",
+  "google_directory_search", "google_docs_list_tabs", "google_docs_read",
+  "google_drive_activity_query", "google_drive_changes_list", "google_drive_changes_start",
+  "google_drive_download", "google_drive_get_metadata", "google_drive_permissions_list",
+  "google_drive_revision_get", "google_drive_revisions_list", "google_drive_shared_drives_list",
+  "google_forms_get", "google_forms_response_get", "google_forms_responses_list",
+  "google_gmail_aliases_list", "google_gmail_attachment_download", "google_gmail_attachments_list",
+  "google_gmail_draft_get", "google_gmail_drafts_list", "google_gmail_filters_list",
+  "google_gmail_get_thread", "google_gmail_vacation_get",
+  "google_meet_conference_get", "google_meet_conferences_list", "google_meet_participants_list",
+  "google_meet_recordings_list", "google_meet_space_get", "google_meet_transcript_entries",
+  "google_meet_transcripts_list", "google_sheets_comments_list", "google_slides_comments_list",
+  "google_slides_export", "google_slides_get_page", "google_slides_read",
+  "google_tasks_get", "google_tasks_list", "google_tasks_lists",
 ])
 
 function serviceToken(): string {

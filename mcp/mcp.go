@@ -16,5 +16,5 @@ func (Provider) Platform() string { return "google" }
 // Tools returns all google_* MCP tools.
 func (Provider) Tools() []mcptool.Tool {
 	return slices.Concat(accountTools, gmailTools, calendarTools, driveTools,
-		docsTools, unifiedTools, contactsTools, sheetsTools)
+		docsTools, unifiedTools, contactsTools, sheetsTools, workspaceTools)
 }

@@ -8,16 +8,28 @@ Use several Google Workspace accounts from one Go client, a local MCP server or 
 
 Choose an account by alias or email address. You can search mail and Drive
 across accounts, see a combined agenda, or limit a request to one account.
-The Go client and the [52 MCP tools](docs/tools.md) share the same account store.
+The Go client and the [197 MCP tools](docs/tools.md) share the same account store.
+In OpenCode, 74 reads follow your existing policy. The other 123 tools ask
+for confirmation unless your policy already blocks them.
 
 | Service | What you can do |
 | --- | --- |
-| Gmail | Search mail and threads, read headers, draft or send messages, manage labels and archive mail |
-| Calendar | Find free time, list calendars, manage events and RSVP |
-| Drive | Search files, read or export content, create, update and delete files, and leave file comments |
-| Docs | Read discussions, comment on a passage, suggest replacements or edit text directly |
-| Sheets | List, add and rename tabs, read ranges, append rows and update cells |
-| Contacts | Search contacts, fill in missing details and list addresses Gmail saved automatically |
+| [Gmail](docs/tools.md#accounts-and-gmail) | Search conversations, download attachments, review drafts, reply to everyone and manage filters |
+| [Calendar](docs/tools.md#calendar) | Check availability, manage calendars and recurring events, RSVP and request Meet links |
+| [Drive](docs/tools.md#drive) | Share and move files, transfer binary content, track changes, check revisions and read activity |
+| [Docs](docs/tools.md#docs) | Edit structured content, suggest changes, reply to comments and accept or reject suggestions |
+| [Sheets](docs/tools.md#sheets) | Manage tabs, write and format cells, add charts, build pivot tables and comment on cells |
+| [Contacts](docs/tools.md#contacts) | Manage contacts and groups or search the Workspace directory |
+| [Slides](docs/tools.md#slides) | Create and edit presentations, comment on slides and export PDF or PowerPoint files |
+| [Tasks](docs/tools.md#tasks) | Organize task lists, set due dates and complete tasks |
+| [Meet](docs/tools.md#meet) | Create meeting spaces and find participants, recordings and transcript entries |
+| [Chat](docs/tools.md#chat) | Find spaces, read threads, post replies and react to messages |
+| [Forms](docs/tools.md#forms) | Create unpublished forms, edit questions, publish and read responses |
+
+**Upgrading from v0.9.0:** `google_drive_delete` now moves files to trash.
+For irreversible deletion, pass `permanent: true`. The Go method
+`DeleteDriveFile` still deletes permanently. Public links require an explicit
+`type: "anyone"` in `google_drive_share`.
 
 ## Get started
 
@@ -25,15 +37,17 @@ Use Go **1.26.12 or later**. The commands below target the `main` branch.
 For a tagged version, see the [release notes](https://github.com/teslashibe/google-go/releases).
 
 1. In [Google Cloud](https://console.cloud.google.com/apis/library), enable the
-   APIs you plan to use: Gmail, Calendar, Drive, Docs, Sheets or People.
+   APIs you plan to use. Contacts and directory search use the People API.
+   Drive Activity, Slides, Forms and the other services each have their own API.
 2. Configure the OAuth consent screen. If the app is in testing, add your
    Google account as a test user.
 3. Create a [Desktop app OAuth client](https://console.cloud.google.com/auth/clients).
    Download its JSON file and save it as `~/.google-mcp/oauth-keys.json`.
    Keep the directory private (`0700`) and the file readable only by you (`0600`).
 
-The desktop flow requests access to all six services. Review the
-[scopes and storage details](docs/agent-setup-integration.md) before signing in.
+The desktop flow requests the [default scopes](docs/agent-setup-integration.md)
+for Gmail, Calendar, Drive, Docs, Sheets and People. Add
+[optional services](docs/agent-setup-integration.md#optional-services) at sign-in.
 If your application already manages OAuth, use `NewManagerFromTokenSources`
 and skip the local setup.
 
@@ -84,7 +98,8 @@ the full path to the executable. Your client controls approvals.
 
 Call `google_gmail_authenticate` with `account` and `email` for each new
 account. `google_gmail_list_accounts` reports locally configured credentials.
-To check that Google still accepts them, call `google_gmail_list_labels`.
+To check that Google still accepts them, call `google_accounts_health` with
+the account alias. It returns the live grant's scopes and remaining lifetime.
 
 ### Go
 
@@ -134,6 +149,11 @@ supported OAuth scope. Developer Preview enrollment is unnecessary.
 | `google_docs_list_threads` | Reads comments, quoted text, suggestions and replies |
 | `google_docs_comment_create` | Anchors a comment to one exact quote and checks the revision before posting |
 | `google_docs_suggest_text` | Proposes every matching replacement for an editor to accept or reject |
+| `google_docs_suggest_unique` | Proposes a change only if a passage appears exactly once |
+| `google_docs_suggest_range` | Proposes a change at a specific range in a known revision |
+| `google_docs_reply` | Replies to a comment or suggestion |
+| `google_docs_resolve_comment` | Resolves a comment thread |
+| `google_docs_accept_suggestion` / `google_docs_reject_suggestion` | Reviews a specific suggestion |
 | `google_docs_replace_text` | Changes every match immediately |
 
 Use `tab_ids` to limit replacements to particular tabs. To guard against
@@ -142,7 +162,8 @@ as `required_revision_id`. See the [review examples and permission limits](docs/
 
 ## Sheets
 
-Each call takes `account` and `spreadsheet_id` (an ID or spreadsheet URL).
+Use `google_sheets_create` to start a spreadsheet. For an existing one,
+pass `account` and `spreadsheet_id` (an ID or spreadsheet URL).
 
 | Tool | Inputs and result |
 | --- | --- |

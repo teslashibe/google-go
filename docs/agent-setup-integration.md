@@ -34,11 +34,52 @@ the common `https://www.googleapis.com/auth/` prefix.
 | Sheets | `spreadsheets` |
 | People | `contacts`, `contacts.other.readonly` |
 
-If you see `invalid_grant`, authenticate the affected alias again. For an
+Use `google_accounts_health` to check a single live grant. It submits
+the current access token to Google's token information endpoint over HTTPS
+and returns only its status, scopes and remaining lifetime. If you see
+`invalid_grant`, authenticate the affected alias again. For an
 insufficient scope error, check the existing grant and the APIs enabled in
 your Cloud project. The full `drive` scope also works for Docs and Sheets.
 Older grants may lack the People API scopes. A Workspace administrator can
 restrict app access, and each file still has its own permissions.
+
+## Optional services
+
+Enable the corresponding APIs in the Cloud project that issued the OAuth
+client. Then supply the service groups you need when signing in. For example,
+call `google_gmail_authenticate` with:
+
+```json
+{
+  "account": "work",
+  "email": "me@example.com",
+  "services": ["tasks", "meet", "chat"]
+}
+```
+
+Each sign-in requests the defaults plus the groups you specify for that
+account. Include every optional group you want to keep. Installing the
+plugin alone leaves current grants unchanged.
+
+| Group | Additional scopes |
+| --- | --- |
+| `tasks` | `tasks` |
+| `meet` | `meetings.space.readonly`, `meetings.space.created` |
+| `chat` | `chat.spaces`, `chat.messages` |
+| `directory` | `directory.readonly` |
+| `activity` | `drive.activity.readonly` |
+| `gmail_settings` | `gmail.settings.basic` |
+| `calendar_management` | `calendar.calendars` |
+
+The full `drive` scope covers Slides and Forms, including form responses.
+Enable both APIs separately. Calendar can add a Meet link to an event with
+`calendar.events`. Reading Meet conference records requires the Meet API.
+
+Google restricts creating, verifying and deleting Gmail send-as aliases
+to service accounts with domain-wide delegation and `gmail.settings.sharing`.
+Use an administrator-approved token source for those calls. Desktop sign-in
+does not request that scope. Editing another alias's signature may also
+require delegation.
 
 ## Applications that manage OAuth
 
@@ -54,6 +95,14 @@ tool has a `Name`, `Description`, `InputSchema` and `Invoke` function. Check
 the caller's permissions before calling `tool.Invoke(ctx, mgr, rawArguments)`.
 Use a separate manager for each user's accounts. Unified tools search
 across accounts in that manager.
+
+For example, to read the first page of task lists from Go, call
+`mgr.RunWorkspace(ctx, "google_tasks_lists", map[string]any{"account": "work"})`.
+`google.WorkspaceOperations()` lists the operations available through this
+method. Other tools wrap the service-specific Go methods. Batch operations
+accept native Google requests and should be treated as writes even when a
+request looks harmless. The host controls the account's token source and
+must supply only trusted HTTP clients and endpoint overrides.
 
 ## Shared mode
 
