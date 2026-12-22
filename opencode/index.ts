@@ -15,7 +15,7 @@ const reads = new Set([
   "google_calendar_list", "google_calendar_events", "google_calendar_get_event",
   "google_calendar_free_busy", "google_calendar_unified_agenda",
   "google_drive_list", "google_drive_read", "google_drive_comments_list",
-  "google_drive_unified_search", "google_docs_get_metadata",
+  "google_drive_unified_search", "google_docs_get_metadata", "google_docs_list_threads",
   "google_contacts_search", "google_contacts_get", "google_other_contacts_list",
   "google_sheets_tabs", "google_sheets_read",
 ])

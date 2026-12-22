@@ -74,12 +74,13 @@ test("shared mode sends the private service token only to loopback", async (t) =
 test("reads preserve local policy; writes, authentication and new tools ask", async () => {
   const { effect } = await load()
   for (const name of ["gmail_list_accounts", "calendar_events", "drive_read", "docs_get_metadata",
-    "sheets_tabs", "contacts_search", "other_contacts_list"]) {
+    "docs_list_threads", "sheets_tabs", "contacts_search", "other_contacts_list"]) {
     assert.equal(effect(`google-go_google_${name}`), "allow")
     assert.equal(effect(`google-go_google_${name}`, "ask"), "ask")
   }
   for (const name of ["gmail_send", "gmail_draft", "gmail_authenticate", "calendar_rsvp", "drive_delete",
-    "drive_comment_create", "docs_replace_text", "sheets_add_tab", "contacts_upsert", "future_tool"]) {
+    "drive_comment_create", "docs_replace_text", "docs_comment_create", "docs_suggest_text",
+    "sheets_add_tab", "contacts_upsert", "future_tool"]) {
     assert.equal(effect(`google-go_google_${name}`), "ask")
     assert.equal(effect(`google-go_google_${name}`, "deny"), "deny")
   }

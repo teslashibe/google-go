@@ -1083,12 +1083,20 @@ func (m *Manager) GetDocumentMetadata(ctx context.Context, account, documentID s
 
 // ReplaceDocumentText replaces every matching substring in a Google Doc.
 func (m *Manager) ReplaceDocumentText(ctx context.Context, account, documentID string, req DocumentReplaceTextRequest) (DocumentEditResult, error) {
+	res, err := m.replaceDocumentText(ctx, account, documentID, req, "EDIT")
+	if err != nil {
+		return DocumentEditResult{}, err
+	}
+	return documentEditResult(res), nil
+}
+
+func (m *Manager) replaceDocumentText(ctx context.Context, account, documentID string, req DocumentReplaceTextRequest, mode string) (*docsapi.BatchUpdateDocumentResponse, error) {
 	if strings.TrimSpace(documentID) == "" || req.Find == "" {
-		return DocumentEditResult{}, ErrInvalidInput
+		return nil, ErrInvalidInput
 	}
 	client, err := m.Resolve(account)
 	if err != nil {
-		return DocumentEditResult{}, err
+		return nil, err
 	}
 	replace := &docsapi.ReplaceAllTextRequest{
 		ContainsText: &docsapi.SubstringMatchCriteria{
@@ -1102,14 +1110,15 @@ func (m *Manager) ReplaceDocumentText(ctx context.Context, account, documentID s
 	}
 	update := &docsapi.BatchUpdateDocumentRequest{
 		Requests: []*docsapi.Request{{ReplaceAllText: replace}},
+		WriteControl: &docsapi.WriteControl{
+			WriteMode:          mode,
+			RequiredRevisionId: strings.TrimSpace(req.RequiredRevisionID),
+		},
 	}
-	if strings.TrimSpace(req.RequiredRevisionID) != "" {
-		update.WriteControl = &docsapi.WriteControl{RequiredRevisionId: strings.TrimSpace(req.RequiredRevisionID)}
-	}
-	res, err := client.docs.Documents.BatchUpdate(documentID, update).Context(ctx).Do()
-	if err != nil {
-		return DocumentEditResult{}, err
-	}
+	return client.docs.Documents.BatchUpdate(documentID, update).Context(ctx).Do()
+}
+
+func documentEditResult(res *docsapi.BatchUpdateDocumentResponse) DocumentEditResult {
 	out := DocumentEditResult{DocumentID: res.DocumentId}
 	if res.WriteControl != nil {
 		out.RevisionID = res.WriteControl.RequiredRevisionId
@@ -1117,7 +1126,7 @@ func (m *Manager) ReplaceDocumentText(ctx context.Context, account, documentID s
 	if len(res.Replies) > 0 && res.Replies[0] != nil && res.Replies[0].ReplaceAllText != nil {
 		out.OccurrencesChanged = res.Replies[0].ReplaceAllText.OccurrencesChanged
 	}
-	return out, nil
+	return out
 }
 
 // GetDriveFile returns Drive metadata without downloading file contents.
