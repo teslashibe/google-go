@@ -1,4 +1,4 @@
-// google-go-codex-mcp exposes the google-go MCP provider over stdio for Codex.
+// Command google-go-codex-mcp serves the Google Workspace tool catalog over stdio.
 package main
 
 import (
@@ -52,18 +52,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	tools := googlemcp.Provider{}.Tools()
-	byName := make(map[string]mcptool.Tool, len(tools))
-	for _, tool := range tools {
-		byName[tool.Name] = tool
-	}
-	if err := serve(context.Background(), os.Stdin, os.Stdout, mgr, tools, byName); err != nil {
+	if err := serve(context.Background(), os.Stdin, os.Stdout, mgr); err != nil {
 		fmt.Fprintln(os.Stderr, "google-go-codex-mcp:", err)
 		os.Exit(1)
 	}
 }
 
-func serve(ctx context.Context, in io.Reader, out io.Writer, mgr *google.Manager, tools []mcptool.Tool, byName map[string]mcptool.Tool) error {
+func serve(ctx context.Context, in io.Reader, out io.Writer, mgr *google.Manager) error {
+	tools := googlemcp.Provider{}.Tools()
+	byName := make(map[string]mcptool.Tool, len(tools))
+	for _, tool := range tools {
+		byName[tool.Name] = tool
+	}
 	decoder := json.NewDecoder(bufio.NewReader(in))
 	encoder := json.NewEncoder(out)
 	for {

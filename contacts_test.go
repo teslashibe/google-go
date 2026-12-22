@@ -360,7 +360,7 @@ func TestDefaultScopesIncludeContacts(t *testing.T) {
 func TestSearchContacts(t *testing.T) {
 	f, m := newFakePeople(t)
 	camp := f.addGroup("Camp")
-	sarah := f.add("Sarah Lee", []string{"sarah@greenix.com"}, []string{"sarah.lee@gmail.com"}, camp)
+	sarah := f.add("Sarah Lee", []string{"sarah@north.example"}, []string{"sarah.lee@home.example"}, camp)
 	f.add("Sam Ortiz", []string{"sam@acme.example"}, nil)
 
 	res, err := m.SearchContacts(context.Background(), "work", " sarah ", 0)
@@ -371,7 +371,7 @@ func TestSearchContacts(t *testing.T) {
 		t.Fatalf("items %+v", res.Items)
 	}
 	got := res.Items[0]
-	if got.ResourceName != sarah || got.Name != "Sarah Lee" || !slices.Equal(got.Emails, []string{"sarah@greenix.com"}) || !slices.Equal(got.Labels, []string{"Camp"}) {
+	if got.ResourceName != sarah || got.Name != "Sarah Lee" || !slices.Equal(got.Emails, []string{"sarah@north.example"}) || !slices.Equal(got.Labels, []string{"Camp"}) {
 		t.Fatalf("contact %+v", got)
 	}
 	calls := f.called()
@@ -416,12 +416,12 @@ func TestGetContact(t *testing.T) {
 func TestUpsertCreatesAContact(t *testing.T) {
 	f, m := newFakePeople(t)
 	ctx := context.Background()
-	res, err := m.UpsertContact(ctx, "work", UpsertContactRequest{Name: "  Sarah   Lee ", Emails: []string{"Sarah@Greenix.com", "sarah@greenix.com"}, Label: "Camp"})
+	res, err := m.UpsertContact(ctx, "work", UpsertContactRequest{Name: "  Sarah   Lee ", Emails: []string{"Sarah@North.example", "sarah@north.example"}, Label: "Camp"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Outcome != ContactCreated || !res.LabelCreated || !res.LabelAdded || res.Contact == nil || res.Contact.Name != "Sarah Lee" ||
-		!slices.Equal(res.Contact.Emails, []string{"sarah@greenix.com"}) || !slices.Equal(res.Contact.Labels, []string{"Camp"}) || !slices.Equal(res.AddedEmails, []string{"sarah@greenix.com"}) {
+		!slices.Equal(res.Contact.Emails, []string{"sarah@north.example"}) || !slices.Equal(res.Contact.Labels, []string{"Camp"}) || !slices.Equal(res.AddedEmails, []string{"sarah@north.example"}) {
 		t.Fatalf("result %+v contact %+v", res, res.Contact)
 	}
 	created := f.bodies["/v1/people:createContact"][0]
@@ -455,12 +455,12 @@ func TestUpsertCreatesAContact(t *testing.T) {
 // address from the person's own profile isn't copied into the contact.
 func TestUpsertFillsInWithoutRenamingOrRemoving(t *testing.T) {
 	f, m := newFakePeople(t)
-	rn := f.add("Sarah Lee", []string{"sarah@greenix.com", "sarah@old.example"}, []string{"sarah.lee@gmail.com"})
-	res, err := m.UpsertContact(context.Background(), "work", UpsertContactRequest{Name: "S. Lee (Greenix)", Emails: []string{"sarah@greenix.com", "slee@greenix.com", "sarah.lee@gmail.com"}, Label: "Camp"})
+	rn := f.add("Sarah Lee", []string{"sarah@north.example", "sarah@old.example"}, []string{"sarah.lee@home.example"})
+	res, err := m.UpsertContact(context.Background(), "work", UpsertContactRequest{Name: "S. Lee (North)", Emails: []string{"sarah@north.example", "slee@north.example", "sarah.lee@home.example"}, Label: "Camp"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Outcome != ContactUpdated || res.MatchedBy != "email" || !slices.Equal(res.AddedEmails, []string{"slee@greenix.com"}) || !res.LabelAdded || !res.LabelCreated {
+	if res.Outcome != ContactUpdated || res.MatchedBy != "email" || !slices.Equal(res.AddedEmails, []string{"slee@north.example"}) || !res.LabelAdded || !res.LabelCreated {
 		t.Fatalf("result %+v", res)
 	}
 	if res.Contact.Name != "Sarah Lee" || !slices.Equal(res.Contact.Labels, []string{"Camp"}) {
@@ -475,7 +475,7 @@ func TestUpsertFillsInWithoutRenamingOrRemoving(t *testing.T) {
 	if sent.Etag != "etag-1" || len(sent.Names) != 0 || sent.Metadata == nil || len(sent.Metadata.Sources) != 1 {
 		t.Fatalf("update body %+v", updates[0])
 	}
-	if got := emailsOf(&sent); !slices.Equal(got, []string{"sarah@greenix.com", "sarah@old.example", "slee@greenix.com"}) {
+	if got := emailsOf(&sent); !slices.Equal(got, []string{"sarah@north.example", "sarah@old.example", "slee@north.example"}) {
 		t.Fatalf("sent addresses %v", got)
 	}
 	if sent.EmailAddresses[0].Type != "work" || sent.EmailAddresses[0].FormattedType != "Work" {
@@ -493,7 +493,7 @@ func TestUpsertFillsInWithoutRenamingOrRemoving(t *testing.T) {
 
 	// Again: nothing is missing, so nothing is written.
 	before := len(f.writes())
-	res, err = m.UpsertContact(context.Background(), "work", UpsertContactRequest{Name: "Someone Else", Emails: []string{"SLEE@greenix.com"}, Label: "Camp"})
+	res, err = m.UpsertContact(context.Background(), "work", UpsertContactRequest{Name: "Someone Else", Emails: []string{"SLEE@north.example"}, Label: "Camp"})
 	if err != nil || res.Outcome != ContactUnchanged || len(res.AddedEmails) != 0 || res.LabelAdded {
 		t.Fatalf("again: %+v %v", res, err)
 	}
@@ -539,9 +539,9 @@ func TestUpsertMatchesByFullName(t *testing.T) {
 // updated once more, keeping whatever the other change added.
 func TestUpsertRetriesAStaleContact(t *testing.T) {
 	f, m := newFakePeople(t)
-	rn := f.add("Sarah Lee", []string{"sarah@greenix.com"}, nil)
+	rn := f.add("Sarah Lee", []string{"sarah@north.example"}, nil)
 	f.stale = 1
-	res, err := m.UpsertContact(context.Background(), "work", UpsertContactRequest{Emails: []string{"sarah@greenix.com", "slee@greenix.com"}})
+	res, err := m.UpsertContact(context.Background(), "work", UpsertContactRequest{Emails: []string{"sarah@north.example", "slee@north.example"}})
 	if err != nil || res.Outcome != ContactUpdated {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -549,7 +549,7 @@ func TestUpsertRetriesAStaleContact(t *testing.T) {
 		t.Fatalf("updates: %d", n)
 	}
 	f.stale = 2
-	if _, err := m.UpsertContact(context.Background(), "work", UpsertContactRequest{Emails: []string{"sarah@greenix.com", "third@greenix.com"}}); err == nil {
+	if _, err := m.UpsertContact(context.Background(), "work", UpsertContactRequest{Emails: []string{"sarah@north.example", "third@north.example"}}); err == nil {
 		t.Fatal("a contact stale twice was written")
 	}
 }
@@ -563,13 +563,13 @@ func TestUpsertRefusesBadInputBeforeGoogle(t *testing.T) {
 	for name, req := range map[string]UpsertContactRequest{
 		"no emails":       {Name: "Sarah Lee"},
 		"eleven emails":   {Emails: many},
-		"a display name":  {Emails: []string{"Sarah Lee <secret@greenix.com>"}},
-		"not an address":  {Emails: []string{"secret-greenix"}},
-		"a system label":  {Emails: []string{"secret@greenix.com"}, Label: "My Contacts"},
-		"a control char":  {Name: "Sarah\x00Lee", Emails: []string{"secret@greenix.com"}},
-		"a long name":     {Name: strings.Repeat("n", 201), Emails: []string{"secret@greenix.com"}},
-		"a long label":    {Emails: []string{"secret@greenix.com"}, Label: strings.Repeat("l", 101)},
-		"a starred label": {Emails: []string{"secret@greenix.com"}, Label: "starred"},
+		"a display name":  {Emails: []string{"Sarah Lee <secret@north.example>"}},
+		"not an address":  {Emails: []string{"secret-north"}},
+		"a system label":  {Emails: []string{"secret@north.example"}, Label: "My Contacts"},
+		"a control char":  {Name: "Sarah\x00Lee", Emails: []string{"secret@north.example"}},
+		"a long name":     {Name: strings.Repeat("n", 201), Emails: []string{"secret@north.example"}},
+		"a long label":    {Emails: []string{"secret@north.example"}, Label: strings.Repeat("l", 101)},
+		"a starred label": {Emails: []string{"secret@north.example"}, Label: "starred"},
 	} {
 		_, err := m.UpsertContact(context.Background(), "work", req)
 		if !errors.Is(err, ErrInvalidInput) {
@@ -606,7 +606,7 @@ func TestListOtherContacts(t *testing.T) {
 func TestContactsBackOffOnRateLimits(t *testing.T) {
 	fastWaits(t, time.Millisecond, time.Millisecond)
 	f, m := newFakePeople(t)
-	f.add("Sarah Lee", []string{"sarah@greenix.com"}, nil)
+	f.add("Sarah Lee", []string{"sarah@north.example"}, nil)
 	f.limited["/v1/people:searchContacts"] = 2
 	if res, err := m.SearchContacts(context.Background(), "work", "sarah", 5); err != nil || len(res.Items) != 1 {
 		t.Fatalf("%+v %v", res, err)
@@ -659,7 +659,7 @@ func TestListMessageHeaders(t *testing.T) {
 	fastWaits(t, time.Millisecond)
 	f, m := newFakePeople(t)
 	f.messages["m1"] = `{"id":"m1","threadId":"t1","internalDate":"1700000000000","labelIds":["SENT"],"payload":{"headers":[
-		{"name":"From","value":"Owner <owner@example.com>"},{"name":"To","value":"Sarah Lee <sarah@greenix.com>"},
+		{"name":"From","value":"Owner <owner@example.com>"},{"name":"To","value":"Sarah Lee <sarah@north.example>"},
 		{"name":"To","value":"zac@brown.example"},{"name":"CC","value":"\"Kim, Pat\" <pat@kim.example>"},{"name":"Date","value":"Tue, 1 Dec 2026 10:00:00 +0000"}]}}`
 	f.messages["m2"] = `{"id":"m2","threadId":"t2","labelIds":["INBOX"],"payload":{"headers":[
 		{"name":"From","value":"News <news@list.example>"},{"name":"List-Id","value":"<news.list.example>"},
@@ -674,7 +674,7 @@ func TestListMessageHeaders(t *testing.T) {
 		t.Fatalf("result %+v", res)
 	}
 	sent, news := res.Items[0], res.Items[1]
-	if sent.ID != "m1" || sent.To != "Sarah Lee <sarah@greenix.com>, zac@brown.example" || sent.Cc != `"Kim, Pat" <pat@kim.example>` || sent.From != "Owner <owner@example.com>" ||
+	if sent.ID != "m1" || sent.To != "Sarah Lee <sarah@north.example>, zac@brown.example" || sent.Cc != `"Kim, Pat" <pat@kim.example>` || sent.From != "Owner <owner@example.com>" ||
 		!slices.Equal(sent.LabelIDs, []string{"SENT"}) || sent.InternalDate != 1700000000000 || sent.ListUnsubscribe {
 		t.Fatalf("sent %+v", sent)
 	}
@@ -760,7 +760,7 @@ func TestUpsertNamesakeElsewhereWritesNothing(t *testing.T) {
 	ctx := context.Background()
 	f.add("Chris Smith", []string{"chris@oldco.example"}, nil)
 	f.add("Dana Park", []string{"dana.park@gmail.com"}, nil)
-	sarah := f.add("Sarah Lee", []string{"sarah@greenix.com"}, nil)
+	sarah := f.add("Sarah Lee", []string{"sarah@north.example"}, nil)
 	before := len(f.writes())
 	for _, req := range []UpsertContactRequest{
 		{Name: "Chris Smith", Emails: []string{"chris@newco.example"}},
@@ -774,7 +774,7 @@ func TestUpsertNamesakeElsewhereWritesNothing(t *testing.T) {
 	if len(f.writes()) != before {
 		t.Fatalf("a namesake elsewhere was written: %v", f.writes()[before:])
 	}
-	res, err := m.UpsertContact(ctx, "work", UpsertContactRequest{Name: "Sarah Lee", Emails: []string{"slee@greenix.com"}})
+	res, err := m.UpsertContact(ctx, "work", UpsertContactRequest{Name: "Sarah Lee", Emails: []string{"slee@north.example"}})
 	if err != nil || res.Outcome != ContactUpdated || res.MatchedBy != "name" || res.Contact.ResourceName != sarah {
 		t.Fatalf("same company: %+v %v", res, err)
 	}
@@ -785,8 +785,8 @@ func TestUpsertNamesakeElsewhereWritesNothing(t *testing.T) {
 func TestUpsertProfileAddressIsThere(t *testing.T) {
 	f, m := newFakePeople(t)
 	camp := f.addGroup("Camp")
-	f.add("Sarah Lee", []string{"sarah@greenix.com"}, []string{"sarah.lee@gmail.com"}, camp)
-	res, err := m.UpsertContact(context.Background(), "work", UpsertContactRequest{Emails: []string{"sarah@greenix.com", "sarah.lee@gmail.com"}, Label: "Camp"})
+	f.add("Sarah Lee", []string{"sarah@north.example"}, []string{"sarah.lee@home.example"}, camp)
+	res, err := m.UpsertContact(context.Background(), "work", UpsertContactRequest{Emails: []string{"sarah@north.example", "sarah.lee@home.example"}, Label: "Camp"})
 	if err != nil || res.Outcome != ContactUnchanged {
 		t.Fatalf("%+v %v", res, err)
 	}

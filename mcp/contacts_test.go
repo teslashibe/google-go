@@ -62,13 +62,13 @@ func TestContactsUpsertTool(t *testing.T) {
 		case r.path == "/v1/contactGroups" && r.method == "GET":
 			return `{"contactGroups":[{"resourceName":"contactGroups/g7","name":"Camp","groupType":"USER_CONTACT_GROUP"}]}`
 		case r.path == "/v1/people:createContact":
-			return `{"resourceName":"people/c1","names":[{"displayName":"Sarah Lee"}],"emailAddresses":[{"value":"sarah@greenix.com"}],
+			return `{"resourceName":"people/c1","names":[{"displayName":"Sarah Lee"}],"emailAddresses":[{"value":"sarah@north.example"}],
 				"memberships":[{"contactGroupMembership":{"contactGroupResourceName":"contactGroups/myContacts"}},{"contactGroupMembership":{"contactGroupResourceName":"contactGroups/g7"}}]}`
 		}
 		t.Errorf("unexpected %s %s", r.method, r.path)
 		return `{}`
 	})
-	out, err := invoke(t, m, "google_contacts_upsert", `{"account":"work","name":"Sarah Lee","emails":["sarah@greenix.com"],"label":"Camp"}`)
+	out, err := invoke(t, m, "google_contacts_upsert", `{"account":"work","name":"Sarah Lee","emails":["sarah@north.example"],"label":"Camp"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestContactsUpsertTool(t *testing.T) {
 
 	// Bad input is refused before Google is called, without quoting it.
 	before := len(*seen)
-	for _, in := range []string{`{"account":"work"}`, `{"account":"work","emails":["Sarah <secret@greenix.com>"]}`, `{"account":"work","emails":"secret@greenix.com"}`} {
+	for _, in := range []string{`{"account":"work"}`, `{"account":"work","emails":["Sarah <secret@north.example>"]}`, `{"account":"work","emails":"secret@north.example"}`} {
 		_, err := invoke(t, m, "google_contacts_upsert", in)
 		var te *mcptool.Error
 		if err == nil || !errors.Is(err, google.ErrInvalidInput) && !errors.As(err, &te) {
@@ -115,14 +115,14 @@ func TestGmailHeadersTool(t *testing.T) {
 		if r.path == "/gmail/v1/users/me/messages" {
 			return `{"messages":[{"id":"m1"}]}`
 		}
-		return `{"id":"m1","threadId":"t1","labelIds":["SENT"],"payload":{"headers":[{"name":"To","value":"Sarah Lee <sarah@greenix.com>"}]}}`
+		return `{"id":"m1","threadId":"t1","labelIds":["SENT"],"payload":{"headers":[{"name":"To","value":"Sarah Lee <sarah@north.example>"}]}}`
 	})
 	out, err := invoke(t, m, "google_gmail_headers", `{"account":"work","query":"in:sent","limit":10}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	res, ok := out.(google.MessageHeadersResult)
-	if !ok || len(res.Items) != 1 || res.Items[0].To != "Sarah Lee <sarah@greenix.com>" {
+	if !ok || len(res.Items) != 1 || res.Items[0].To != "Sarah Lee <sarah@north.example>" {
 		t.Fatalf("answer %#v", out)
 	}
 	if len(*seen) != 2 || (*seen)[1].query.Get("format") != "metadata" || (*seen)[0].query.Get("q") != "in:sent" || (*seen)[0].query.Get("maxResults") != "10" {
