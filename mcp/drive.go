@@ -47,7 +47,7 @@ type driveShareInput struct {
 	Account               string `json:"account" jsonschema:"description=account alias or email,required"`
 	FileID                string `json:"file_id" jsonschema:"description=Drive file or folder ID to share,required"`
 	Role                  string `json:"role,omitempty" jsonschema:"description=access role to grant (reader or commenter or writer or fileOrganizer or organizer),enum=reader,enum=commenter,enum=writer,enum=fileOrganizer,enum=organizer,default=reader"`
-	Type                  string `json:"type,omitempty" jsonschema:"description=grantee type (user or group or domain or anyone; inferred when omitted),enum=user,enum=group,enum=domain,enum=anyone"`
+	Type                  string `json:"type,omitempty" jsonschema:"description=an email defaults to user and a domain defaults to domain; specify group or anyone explicitly,enum=user,enum=group,enum=domain,enum=anyone"`
 	EmailAddress          string `json:"email_address,omitempty" jsonschema:"description=recipient user or group email address"`
 	Domain                string `json:"domain,omitempty" jsonschema:"description=Google Workspace domain for domain-wide shares"`
 	AllowFileDiscovery    bool   `json:"allow_file_discovery,omitempty" jsonschema:"description=whether domain or anyone permissions allow search discovery"`

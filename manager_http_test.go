@@ -347,13 +347,13 @@ func TestShareDriveFile(t *testing.T) {
 			t.Errorf("decode permission body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		writeJSON(t, w, `{"id":"perm-1","type":"user","role":"writer","emailAddress":"teammate@trifetch.ai","displayName":"Teammate"}`)
+		writeJSON(t, w, `{"id":"perm-1","type":"user","role":"writer","emailAddress":"teammate@example.com","displayName":"Teammate"}`)
 	})
 
 	notify := true
 	perm, err := m.ShareDriveFile(context.Background(), "work", "doc-1", DriveShareRequest{
 		Role:                  "writer",
-		EmailAddress:          "teammate@trifetch.ai",
+		EmailAddress:          "teammate@example.com",
 		SendNotificationEmail: &notify,
 		EmailMessage:          "Please review",
 	})
@@ -361,22 +361,22 @@ func TestShareDriveFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if perm.ID != "perm-1" || perm.FileID != "doc-1" || perm.Type != "user" || perm.Role != "writer" ||
-		perm.EmailAddress != "teammate@trifetch.ai" || perm.DisplayName != "Teammate" {
+		perm.EmailAddress != "teammate@example.com" || perm.DisplayName != "Teammate" {
 		t.Fatalf("ShareDriveFile() = %#v", perm)
 	}
 	assertQuery(t, seenQuery, "supportsAllDrives", "true")
 	assertQuery(t, seenQuery, "sendNotificationEmail", "true")
 	assertQuery(t, seenQuery, "emailMessage", "Please review")
-	if seenBody["type"] != "user" || seenBody["role"] != "writer" || seenBody["emailAddress"] != "teammate@trifetch.ai" {
+	if seenBody["type"] != "user" || seenBody["role"] != "writer" || seenBody["emailAddress"] != "teammate@example.com" {
 		t.Fatalf("permission body = %#v", seenBody)
 	}
 
 	for name, req := range map[string]DriveShareRequest{
-		"bad role":         {Role: "owner", EmailAddress: "a@b.com"},
-		"bad type":         {Type: "team", EmailAddress: "a@b.com"},
-		"user no email":    {Type: "user"},
-		"user with domain": {Type: "user", EmailAddress: "a@b.com", Domain: "b.com"},
-		"domain no domain": {Type: "domain"},
+		"bad role":          {Role: "owner", EmailAddress: "a@b.com"},
+		"bad type":          {Type: "team", EmailAddress: "a@b.com"},
+		"user no email":     {Type: "user"},
+		"user with domain":  {Type: "user", EmailAddress: "a@b.com", Domain: "b.com"},
+		"domain no domain":  {Type: "domain"},
 		"anyone with email": {Type: "anyone", EmailAddress: "a@b.com"},
 	} {
 		if _, err := m.ShareDriveFile(context.Background(), "work", "doc-1", req); err == nil {

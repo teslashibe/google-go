@@ -1317,7 +1317,7 @@ func (m *Manager) ShareDriveFile(ctx context.Context, account, fileID string, re
 		case domain != "":
 			permType = "domain"
 		default:
-			permType = "anyone"
+			return DrivePermission{}, fmt.Errorf("%w: specify a recipient, a domain, or type \"anyone\" for link sharing", ErrInvalidInput)
 		}
 	}
 	switch permType {
@@ -1358,8 +1358,9 @@ func (m *Manager) ShareDriveFile(ctx context.Context, account, fileID string, re
 		EmailAddress: email,
 		Domain:       domain,
 	}
-	if (permType == "domain" || permType == "anyone") && req.AllowFileDiscovery {
-		perm.AllowFileDiscovery = true
+	if permType == "domain" || permType == "anyone" {
+		perm.AllowFileDiscovery = req.AllowFileDiscovery
+		perm.ForceSendFields = []string{"AllowFileDiscovery"}
 	}
 	call := client.drive.Permissions.Create(fileID, perm).
 		SupportsAllDrives(true).

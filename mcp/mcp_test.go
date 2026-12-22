@@ -413,7 +413,24 @@ func TestDriveShareTool(t *testing.T) {
 		t.Fatalf("google_drive_share = %s, want %s", b, want)
 	}
 	req := onlyRequest(t, *seen)
-	if req.body["type"] != "anyone" || req.body["role"] != "reader" {
+	if req.body["type"] != "anyone" || req.body["role"] != "reader" || req.body["allowFileDiscovery"] != false {
 		t.Fatalf("body = %#v", req.body)
+	}
+}
+
+func TestDriveShareRequiresRecipientOrExplicitAnyone(t *testing.T) {
+	m, seen := newCalendarTestManager(t, func(r calendarRequest) string {
+		return `{"id":"unexpected"}`
+	})
+	for _, input := range []string{
+		`{"account":"work","file_id":"doc-42"}`,
+		`{"account":"work","file_id":"doc-42","email_address":"  ","role":"writer"}`,
+	} {
+		if _, err := invoke(t, m, "google_drive_share", input); !errors.Is(err, google.ErrInvalidInput) {
+			t.Errorf("missing recipient: got %v, want ErrInvalidInput", err)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Fatal("invalid share reached Drive")
 	}
 }
